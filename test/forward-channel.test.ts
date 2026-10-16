@@ -1,0 +1,262 @@
+import { describe, expect, test } from "bun:test";
+import { validateConfig } from "../src/core/config.ts";
+import { createGitHubClient } from "../src/core/github/client.ts";
+import { createLogger } from "../src/core/log.ts";
+import { computeSignature } from "../src/core/signature.ts";
+import { openDatabase } from "../src/core/store/db.ts";
+import { listJobs } from "../src/core/store/jobs.ts";
+import { createForwardChannel, type ForwardFrame } from "../src/host/forward-channel.ts";
+import { createReceiver } from "../src/host/receiver.ts";
+import { tempDbPath } from "./helpers.ts";
+
+/**
+ * The forward channel (ticket #25): the plugin creates the dev webhook, dials the WebSocket, turns
+ * each frame into a job through the shared delivery handler, and writes the receipt back.
+ *
+ * The transport is real here: a local WebSocket server stands in for GitHub's forwarder, so the
+ * test exercises the actual dial, frames and receipts instead of a mocked socket.
+ */
+
+const SECRET = "test-secret";
+const REPO = "devcxl/xxxxxxxx";
+const TOKEN = "ghp_test_token";
+const logger = createLogger({ level: "error", write: () => {} });
+const PAYLOAD = JSON.stringify({
+  action: "opened",
+  repository: { full_name: REPO },
+  pull_request: {
+    number: 7,
+    draft: false,
+    changed_files: 2,
+    additions: 10,
+    deletions: 2,
+    head: { sha: "abc123", repo: { full_name: REPO } },
+  },
+  sender: { login: "devcxl", type: "User" },
+});
+
+interface Step {
+  kind: "connect" | "close" | "patch" | "delete" | "create";
+  detail?: string;
+}
+
+/** A local stand-in for GitHub's forwarding service: accepts the dial and records frames. */
+function startWebhookServer() {
+  const steps: Step[] = [];
+  const receipts: { Status: number; Body: string }[] = [];
+  const sockets: { send(data: string): void }[] = [];
+  // Authorization arrives on the handshake request, which the runtime handles just before `open`.
+  const pendingAuth: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch(request, self) {
+      pendingAuth.push(request.headers.get("authorization") ?? "");
+      if (self.upgrade(request)) return undefined;
+      return new Response("expected a websocket", { status: 400 });
+    },
+    websocket: {
+      open(socket) {
+        sockets.push(socket);
+        steps.push({ kind: "connect", detail: pendingAuth.shift() ?? "" });
+      },
+      message(_socket, message) {
+        receipts.push(JSON.parse(String(message)) as { Status: number; Body: string });
+      },
+      close() {
+        steps.push({ kind: "close" });
+      },
+    },
+  });
+  return {
+    wsUrl: `ws://127.0.0.1:${server.port}/`,
+    steps,
+    receipts,
+    send: (frame: ForwardFrame) => sockets.forEach((socket) => socket.send(JSON.stringify(frame))),
+    /** Drop the connection the way a network failure does, so the client sees an abnormal close. */
+    kill: () => server.stop(true),
+    close: () => server.stop(true),
+    connections: () => sockets.length,
+  };
+}
+
+function frame(options: { body?: string; event?: string; deliveryId?: string; hookId?: string; signature?: string | null } = {}): ForwardFrame {
+  const body = options.body ?? PAYLOAD;
+  const header: Record<string, string[]> = {
+    "x-github-event": [options.event ?? "pull_request"],
+    "x-github-delivery": [options.deliveryId ?? "delivery-1"],
+    "x-github-hook-id": [options.hookId ?? "42"],
+    "content-type": ["application/json"],
+  };
+  const signature = options.signature === undefined ? computeSignature(SECRET, new TextEncoder().encode(body)) : options.signature;
+  if (signature) header["x-hub-signature-256"] = [signature];
+  return { Header: header, Body: Buffer.from(body, "utf8").toString("base64") };
+}
+
+function setup(overrides: Record<string, unknown> = {}) {
+  const db = openDatabase(tempDbPath());
+  const config = validateConfig({
+    dryRun: false,
+    listen: { secret: SECRET, port: 0 },
+    repos: { [REPO]: {} },
+    ...overrides,
+  });
+  const server = startWebhookServer();
+  const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
+  const github = createGitHubClient({
+    apiBase: "https://api.github.com",
+    token: TOKEN,
+    logger,
+    sleep: async () => {},
+    fetchImpl: async (url, init) => {
+      const method = init?.method ?? "GET";
+      const path = new URL(String(url)).pathname;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      calls.push({ method, path, ...(body ? { body } : {}) });
+      if (method === "POST" && path.endsWith("/hooks")) {
+        server.steps.push({ kind: "create" });
+        return Response.json({ id: 42, url: `https://api.github.com/repos/${REPO}/hooks/42`, ws_url: server.wsUrl });
+      }
+      if (method === "PATCH" && path.endsWith("/hooks/42")) {
+        server.steps.push({ kind: "patch" });
+        return Response.json({ id: 42, active: true });
+      }
+      return Response.json({});
+    },
+  });
+  const channel = createForwardChannel({ config, db, logger, github, secret: SECRET, token: TOKEN });
+  return { db, config, channel, server, calls };
+}
+
+async function waitFor(predicate: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+describe("forward channel", () => {
+  test("creates the dev webhook, dials it with the token, activates after connecting, and queues the frame", async () => {
+    const { db, channel, server, calls } = setup();
+
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+    await waitFor(() => server.steps.some((step) => step.kind === "patch"), "the hook to be activated");
+
+    // The hook is created inactive, subscribed to what we route, and carries our secret.
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.path).toBe(`/repos/${REPO}/hooks`);
+    expect(calls[0]!.body).toMatchObject({
+      name: "cli",
+      events: ["pull_request", "issues"],
+      active: false,
+      config: { content_type: "json", insecure_ssl: "0", secret: SECRET },
+    });
+    // The dial carries our identity, and activation happens only after the socket is up.
+    expect(server.steps.find((step) => step.kind === "connect")!.detail).toBe(TOKEN);
+    expect(server.steps.findIndex((step) => step.kind === "patch")).toBeGreaterThan(
+      server.steps.findIndex((step) => step.kind === "connect"),
+    );
+
+    server.send(frame());
+    await waitFor(() => listJobs(db).length === 1, "the delivery to become a job");
+
+    const job = listJobs(db)[0]!;
+    expect(job).toMatchObject({ kind: "review", repo: REPO, targetNumber: 7, headSha: "abc123", deliveryId: "delivery-1" });
+    await waitFor(() => server.receipts.length === 1, "the receipt to come back");
+    expect(server.receipts[0]!.Status).toBe(202);
+    expect(JSON.parse(Buffer.from(server.receipts[0]!.Body, "base64").toString("utf8"))).toMatchObject({
+      outcome: "accepted",
+      kind: "review",
+    });
+    expect(channel.status()[0]).toMatchObject({ repo: REPO, hookId: 42, state: "connected", received: 1, lastEvent: "pull_request" });
+
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("an unsigned frame is refused: no job, and the receipt says 401", async () => {
+    const { db, channel, server } = setup();
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    server.send(frame({ signature: null }));
+
+    await waitFor(() => server.receipts.length === 1, "the receipt to come back");
+    expect(server.receipts[0]!.Status).toBe(401);
+    expect(listJobs(db)).toHaveLength(0);
+    expect(channel.status()[0]!.lastError).toBe("401 invalid signature");
+
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("the same delivery over the channel and over HTTP is one job, not two", async () => {
+    const { db, config, channel, server } = setup();
+    const receiver = createReceiver({ config, db, logger, secret: SECRET });
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    server.send(frame());
+    await waitFor(() => listJobs(db).length === 1, "the first delivery to become a job");
+    const headers = new Headers({
+      "x-github-event": "pull_request",
+      "x-github-delivery": "delivery-1",
+      "x-hub-signature-256": computeSignature(SECRET, new TextEncoder().encode(PAYLOAD)),
+      "content-type": "application/json",
+    });
+    const response = await receiver.handle(
+      new Request("http://127.0.0.1:8080/webhook", { method: "POST", headers, body: PAYLOAD }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ outcome: "duplicate" });
+    expect(listJobs(db)).toHaveLength(1);
+
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("an allowlist that does not name our own hook still lets its deliveries through", async () => {
+    const { db, channel, server, calls } = setup({
+      listen: { secret: SECRET, port: 0, hookIdAllowlist: ["999"] },
+    });
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    server.send(frame({ hookId: "42" }));
+
+    await waitFor(() => listJobs(db).length === 1, "the delivery to become a job");
+    expect(calls.some((call) => call.path.endsWith("/hooks"))).toBe(true);
+
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("dry run never touches the repository: no hook is created", async () => {
+    const { db, channel, calls } = setup({ dryRun: true });
+
+    channel.start();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(calls).toHaveLength(0);
+    expect(channel.status()[0]).toMatchObject({ state: "stopped", hookId: null });
+    db.close();
+  });
+
+  test("a disabled channel does nothing at all", async () => {
+    const { db, channel, calls } = setup({ forward: { enabled: false } });
+
+    channel.start();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(calls).toHaveLength(0);
+    expect(channel.status()[0]!.state).toBe("disabled");
+    db.close();
+  });
+});

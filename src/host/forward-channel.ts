@@ -1,0 +1,261 @@
+import type { Database } from "bun:sqlite";
+import type { Config } from "../core/config.ts";
+import type { GitHubClient } from "../core/github/client.ts";
+import { parseRepo } from "../core/github/pulls.ts";
+import type { Logger } from "../core/log.ts";
+import { createDeliveryHandler, type DeliveryHandler } from "./delivery.ts";
+
+/**
+ * The forward channel (ADR 0004, spec #22): the plugin creates the dev webhook itself, dials the
+ * WebSocket GitHub hands back, and feeds every frame through the same delivery handler as the HTTP
+ * listener. Real-time events therefore need no external `gh webhook forward` and no listening port.
+ *
+ * The protocol is taken from `cli/gh-webhook` v0.2.0 (`webhook/create_webhook.go`,
+ * `webhook/forward.go`); ADR 0004 records the contract, its provenance and the accepted risks.
+ */
+
+export type ChannelState = "disabled" | "starting" | "connected" | "degraded" | "unavailable" | "stopped";
+
+export interface ChannelReport {
+  repo: string;
+  hookId: number | null;
+  state: ChannelState;
+  received: number;
+  lastEvent: string | null;
+  lastEventAt: number | null;
+  lastError: string | null;
+  staleDeleted: number;
+}
+
+export interface ForwardChannel {
+  /** Starts one connection per configured repository. Does not block; failures are logged. */
+  start(): void;
+  /** Closes every socket and stops the channel. */
+  stop(): Promise<void>;
+  status(): ChannelReport[];
+}
+
+/** GitHub's forwarding service puts its hook on this host; that is what the sweep looks for. */
+export const FORWARDER_URL_PREFIX = "https://webhook-forwarder.github.com";
+
+/** The wire shape of every frame, in both directions (see ADR 0004). */
+export interface ForwardFrame {
+  Header?: Record<string, string[]>;
+  Body?: string;
+}
+
+interface HookRecord {
+  id?: number;
+  ws_url?: string;
+  url?: string;
+  config?: { url?: string };
+}
+
+function headersFromFrame(header: Record<string, string[]> | undefined): Headers {
+  const headers = new Headers();
+  for (const [name, values] of Object.entries(header ?? {})) {
+    for (const value of Array.isArray(values) ? values : [String(values)]) headers.append(name, value);
+  }
+  return headers;
+}
+
+export function createForwardChannel(options: {
+  config: Config;
+  db: Database;
+  logger: Logger;
+  github: GitHubClient;
+  secret: string;
+  token: string;
+  now?: () => number;
+}): ForwardChannel {
+  const { config, db, logger, github, secret, token } = options;
+  const now = options.now ?? Date.now;
+
+  const reports = new Map<string, ChannelReport>(
+    Object.keys(config.repos).map((repo) => [
+      repo,
+      {
+        repo,
+        hookId: null,
+        state: config.forward.enabled ? "starting" : "disabled",
+        received: 0,
+        lastEvent: null,
+        lastEventAt: null,
+        lastError: null,
+        staleDeleted: 0,
+      },
+    ]),
+  );
+  /** One live connection per repository, with the delivery handler bound to that hook's identity. */
+  const live = new Map<string, { socket: WebSocket; hookId: number; deliver: DeliveryHandler }>();
+  let stopping = false;
+
+  const report = (repo: string): ChannelReport => reports.get(repo)!;
+
+  /**
+   * A delivery from our own dev webhook must pass the operator's hook-id allowlist, so the id we
+   * just created counts as known. Without this an allowlist would reject exactly the events this
+   * component exists to receive.
+   */
+  function deliveryFor(hookId: number): DeliveryHandler {
+    const allowlist = config.listen.hookIdAllowlist;
+    const ownHookId = String(hookId);
+    const effective =
+      allowlist.length > 0 && !allowlist.includes(ownHookId) ? [...allowlist, ownHookId] : allowlist;
+    if (effective !== allowlist) {
+      logger.info("forward channel added its own hook id to the configured allowlist", {
+        hookId,
+        configured: allowlist,
+      });
+    }
+    return createDeliveryHandler({
+      config: { ...config, listen: { ...config.listen, hookIdAllowlist: effective } },
+      db,
+      logger,
+      secret,
+      ...(options.now ? { now: options.now } : {}),
+    });
+  }
+
+  async function createHook(repo: string): Promise<HookRecord> {
+    const { owner, name } = parseRepo(repo);
+    return await github.request<HookRecord>("POST", `/repos/${owner}/${name}/hooks`, {
+      body: {
+        name: "cli",
+        events: config.forward.events,
+        active: false,
+        config: { content_type: "json", insecure_ssl: "0", secret },
+      },
+    });
+  }
+
+  async function activateHook(repo: string, hookId: number): Promise<void> {
+    const { owner, name } = parseRepo(repo);
+    await github.request("PATCH", `/repos/${owner}/${name}/hooks/${hookId}`, { body: { active: true } });
+  }
+
+  function handleFrame(repo: string, message: string | Uint8Array): void {
+    const connection = live.get(repo);
+    if (!connection) return;
+    const state = report(repo);
+    let frame: ForwardFrame;
+    try {
+      frame = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as ForwardFrame;
+    } catch (error) {
+      state.lastError = "frame is not JSON";
+      logger.warn("forward channel got a frame that is not JSON", { repo, error });
+      return;
+    }
+
+    const headers = headersFromFrame(frame.Header);
+    const raw = new Uint8Array(Buffer.from(frame.Body ?? "", "base64"));
+    const result = connection.deliver({ headers, raw });
+
+    state.received += 1;
+    state.lastEvent = headers.get("x-github-event");
+    state.lastEventAt = now();
+    if (result.status >= 400) state.lastError = `${result.status} ${String(result.body.error ?? result.body.outcome)}`;
+
+    // GitHub shows this status code on the hook's delivery page: the receipt is the operator's
+    // outside-the-logs view of whether we accepted the event.
+    connection.socket.send(
+      JSON.stringify({
+        Status: result.status,
+        Header: { "Content-Type": ["application/json"] },
+        Body: Buffer.from(JSON.stringify(result.body), "utf8").toString("base64"),
+      }),
+    );
+    logger.debug("forward channel receipt", {
+      repo,
+      event: state.lastEvent,
+      deliveryId: headers.get("x-github-delivery"),
+      status: result.status,
+    });
+  }
+
+  async function connect(repo: string): Promise<void> {
+    const state = report(repo);
+    if (stopping) return;
+
+    if (config.dryRun) {
+      state.state = "stopped";
+      logger.info("dry run: forward channel would create a dev webhook", { repo, events: config.forward.events });
+      return;
+    }
+
+    try {
+      const hook = await createHook(repo);
+      const hookId = Number(hook.id);
+      const wsUrl = hook.ws_url;
+      if (!Number.isFinite(hookId) || !wsUrl) {
+        state.state = "unavailable";
+        state.lastError = "hook response has no id or ws_url";
+        logger.error("forward channel cannot use the hook GitHub returned", { repo, hook });
+        return;
+      }
+      state.hookId = hookId;
+
+      const socket = new WebSocket(wsUrl, { headers: { authorization: token } });
+      live.set(repo, { socket, hookId, deliver: deliveryFor(hookId) });
+
+      socket.onopen = () => {
+        // Connect first, activate second: events delivered before the socket is up would be lost.
+        void activateHook(repo, hookId)
+          .then(() => {
+            state.state = "connected";
+            state.lastError = null;
+            logger.info("forward channel connected", { repo, hookId, events: config.forward.events });
+          })
+          .catch((error) => {
+            state.lastError = "activation failed";
+            logger.error("forward channel could not activate its hook", { repo, hookId, error });
+          });
+      };
+      socket.onmessage = (event) => handleFrame(repo, event.data as string | Uint8Array);
+      socket.onerror = (event) => {
+        logger.warn("forward channel socket error", { repo, hookId, event: String(event) });
+      };
+      socket.onclose = (event) => {
+        live.delete(repo);
+        state.state = "stopped";
+        logger.warn("forward channel closed", { repo, hookId, code: event.code, reason: event.reason });
+      };
+    } catch (error) {
+      state.state = "degraded";
+      state.lastError = (error as Error).message;
+      logger.error("forward channel could not be established", { repo, error });
+    }
+  }
+
+  return {
+    start() {
+      if (!config.forward.enabled) {
+        logger.info("forward channel is disabled by configuration");
+        return;
+      }
+      if (Object.keys(config.repos).length === 0) {
+        logger.info("forward channel has no configured repository");
+        return;
+      }
+      logger.info("forward channel starting", { repos: Object.keys(config.repos), events: config.forward.events });
+      for (const repo of Object.keys(config.repos)) void connect(repo);
+    },
+
+    async stop() {
+      stopping = true;
+      for (const [repo, connection] of [...live.entries()]) {
+        live.delete(repo);
+        try {
+          connection.socket.close(1000, "plugin stopped");
+        } catch (error) {
+          logger.warn("forward channel could not close its socket", { repo, error });
+        }
+        report(repo).state = "stopped";
+      }
+    },
+
+    status() {
+      return [...reports.values()].map((state) => ({ ...state }));
+    },
+  };
+}

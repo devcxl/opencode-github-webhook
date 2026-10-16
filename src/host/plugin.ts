@@ -22,6 +22,7 @@ import {
   remoteUrlFor,
   removeWorkspace,
 } from "../core/workspace/provision.ts";
+import { createForwardChannel } from "./forward-channel.ts";
 import { createGuard, type Guard } from "./guard.ts";
 import { guardFor, registerGuard, unregisterGuard } from "./guard-registry.ts";
 import { processState } from "./process-state.ts";
@@ -219,9 +220,14 @@ export default Plugin.define({
       availableKinds: Object.keys(handlers),
       isPaused: () => loop.paused,
     });
+    // The second ingress (ADR 0004): the plugin holds the event stream itself, so real-time
+    // deliveries need neither an external forwarder nor the listening port above.
+    const channel = createForwardChannel({ config, db, logger, github, secret, token });
+
     receiver.start();
     loop.start();
     reconciler.start();
+    channel.start();
 
     const control = await registerControlPlane({ ctx, db, logger, receiver, loop, config, configPath, dbPath });
 
@@ -235,6 +241,7 @@ export default Plugin.define({
       handlers: Object.keys(handlers),
       reconcile: config.reconcile,
       forward: config.forward,
+      channel: channel.status(),
       guard: guard.stats(),
     });
 
@@ -243,6 +250,7 @@ export default Plugin.define({
       await guard?.dispose();
       unregisterGuard(directory);
       reconciler.stop();
+      await channel.stop();
       if (control) await control.dispose();
       await loop.stop();
       receiver.stop();
