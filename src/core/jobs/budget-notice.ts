@@ -2,6 +2,7 @@ import type { GitHubClient } from "../github/client.ts";
 import { commentMarker, createIssueComment, hasCommentMarker, listIssueComments } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
 import type { Logger } from "../log.ts";
+import { ContractSessionError } from "./session-run.ts";
 
 export interface BudgetNoticeSpend {
   usd: number;
@@ -77,5 +78,29 @@ export async function publishBudgetNotice(
       body: `${buildBudgetNotice(input)}\n\n${marker}`,
     }),
   );
+  return true;
+}
+
+/**
+ * The four session-running paths all answer the same question: was this a spend stop, and does a
+ * human need to be told? Keeping the answer in one place is why the wording and the marker check
+ * cannot drift apart between them.
+ */
+export async function handleBudgetStop(
+  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
+  input: { error: unknown; repo: string; number: number; jobId: string; kind: string },
+): Promise<boolean> {
+  if (!(input.error instanceof ContractSessionError)) return false;
+  const { reason, spend } = input.error;
+  if (reason !== "budget" && reason !== "daily-cap") return false;
+
+  await publishBudgetNotice(deps, {
+    repo: input.repo,
+    number: input.number,
+    jobId: input.jobId,
+    kind: input.kind,
+    reason,
+    ...(reason === "budget" ? { spend } : { daily: spend }),
+  });
   return true;
 }

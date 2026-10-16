@@ -11,6 +11,7 @@ import { createTextCollector } from "../core/session/text-collector.ts";
 import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../core/state.ts";
 import { openDatabase } from "../core/store/db.ts";
 import { prepareScratchDir, scratchPath } from "../core/workspace/scratch.ts";
+import { runTestCommand, scrubbedEnvironment } from "../core/workspace/test-run.ts";
 import { provisionBaseWorkspace, provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReceiver } from "./receiver.ts";
@@ -89,8 +90,26 @@ export default Plugin.define({
         runtime,
         scratchDir: ({ repo }) =>
           prepareScratchDir(scratchPath(scratchRoot, repo), `Scratch directory for opencode-github-webhook triage sessions of ${repo}.`),
-        provisionBase: ({ repo, baseRef, jobId }) =>
-          provisionBaseWorkspace({ repo, baseRef, jobId, token, worktreesRoot, logger }),
+        provisionBase: ({ repo, baseRef, jobId, createBranch, localPath, remoteUrl }) =>
+          provisionBaseWorkspace({
+            repo,
+            baseRef,
+            jobId,
+            ...(createBranch ? { createBranch } : {}),
+            ...(localPath ? { localPath } : {}),
+            ...(remoteUrl ? { remoteUrl } : {}),
+            token,
+            worktreesRoot,
+            logger,
+          }),
+        // The test command runs repository code, so it must not see the daemon's credentials.
+        runTests: ({ command, cwd }) =>
+          runTestCommand({
+            command,
+            cwd,
+            env: scrubbedEnvironment(process.env, { deny: [config.github.tokenEnv, config.listen.secretEnv] }),
+            logger,
+          }),
         removeWorkspace: (workspace, cleanupLogger) => removeWorkspace(workspace, cleanupLogger),
       }),
       triage: createTriageHandler({

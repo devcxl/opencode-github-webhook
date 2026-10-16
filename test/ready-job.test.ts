@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { validateConfig, type Config } from "../src/core/config.ts";
 import { budgetDay, recordBudgetUsage } from "../src/core/store/budget.ts";
 import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { buildReplyComment, createReadyHandler } from "../src/core/jobs/ready.ts";
+import { buildReplyComment, createReadyHandler, type ReadyJobDeps } from "../src/core/jobs/ready.ts";
 import type { JobHandler, JobOutcome } from "../src/core/jobs/types.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { WorkResult } from "../src/core/output/schema.ts";
@@ -14,7 +15,9 @@ import { upsertIssueState } from "../src/core/store/issueState.ts";
 import { handleDelivery } from "../src/core/store/jobs.ts";
 import type { BaseWorkspace } from "../src/core/workspace/provision.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
-import { tempDbPath } from "./helpers.ts";
+import { runGitOrThrow } from "../src/core/workspace/git.ts";
+import { provisionBaseWorkspace } from "../src/core/workspace/provision.ts";
+import { makeGitFixture, tempDbPath } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const ISSUE = 11;
@@ -35,6 +38,7 @@ interface State {
   waitMs: number;
   removed: string[];
   provisioned: string[];
+  tests: string[];
   lastMessageId: string | null;
   counter: number;
   issueLabels: string[];
@@ -62,6 +66,7 @@ function reset(options: {
     waitMs: options.waitMs ?? 0,
     removed: [],
     provisioned: [],
+    tests: [],
     lastMessageId: null,
     counter: 0,
     issueLabels: ["ready"],
@@ -180,6 +185,8 @@ async function runReady(
     seedIntent?: string;
     payload?: Record<string, unknown>;
     seedSpendUsd?: number;
+    /** Use the real worktree provisioner against a git fixture. */
+    provisionBase?: ReadyJobDeps["provisionBase"];
   } = {},
 ): Promise<{ outcome: JobOutcome; db: ReturnType<typeof openDatabase> }> {
   const db = openDatabase(tempDbPath());
@@ -217,10 +224,19 @@ async function runReady(
     writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
     runtime: makeRuntime(),
     scratchDir: async ({ repo }) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
-    provisionBase: async ({ repo, baseRef, jobId }) => {
+    provisionBase: options.provisionBase ?? (async ({ repo, baseRef, jobId, createBranch }) => {
       const path = `/tmp/ghw-test-worktrees/${repo.replace("/", "__")}/${jobId}`;
-      state.provisioned.push(`${path}@${baseRef}`);
-      return { path, sourceRepo: "/tmp/ghw-test-repo", baseSha: "base0000000", branch: null } satisfies BaseWorkspace;
+      state.provisioned.push(`${path}@${baseRef}${createBranch ? `#${createBranch}` : ""}`);
+      return {
+        path,
+        sourceRepo: "/tmp/ghw-test-repo",
+        baseSha: "base0000000",
+        branch: createBranch ?? null,
+      } satisfies BaseWorkspace;
+    }),
+    runTests: async ({ command, cwd }) => {
+      state.tests.push(`${command}@${cwd}`);
+      return { command, exitCode: 0, durationMs: 5, outputTail: "ok", timedOut: false };
     },
     removeWorkspace: async (workspace) => {
       state.removed.push(workspace.path);
@@ -261,6 +277,9 @@ describe("ready job: reply path", () => {
     expect(state.removed).toEqual([`/tmp/ghw-test-worktrees/devcxl__xxxxxxxx/ready-1`]);
 
     const events = listJobEvents(db, "ready-1").map((event) => event.kind);
+    // One classification, one report of it: a duplicated event means the flow ran twice.
+    expect(events.filter((kind) => kind === "intent")).toHaveLength(1);
+    expect(events.filter((kind) => kind === "session-created")).toHaveLength(1);
     expect(events).toContain("authorized");
     expect(events).toContain("intent");
     expect(events).toContain("comment-posted");
@@ -394,12 +413,33 @@ describe("ready job: authorisation and routing of non-questions", () => {
     expect(state.calls.some((call) => call.url.includes("/collaborators/"))).toBe(false);
   });
 
-  test("a feature request does not take the reply path", async () => {
-    reset({ text: replyText() });
-    const { outcome } = await runReady(makeConfig(), { seedIntent: "feature" });
-    expect(outcome).toMatchObject({ status: "skipped", reason: "implement-path-pending" });
-    expect(state.sessions).toHaveLength(0);
-    expect(state.provisioned).toEqual([]);
+  test("a feature request takes the implement path, not the reply path", async () => {
+    const fixture = await makeGitFixture();
+    reset({ text: replyText({ outcome: "needs_info", branch: null, blockers: ["哪个版本？"] }) });
+    const { outcome } = await runReady(makeConfig(), {
+      seedIntent: "feature",
+      provisionBase: ({ repo, baseRef, jobId, createBranch }) =>
+        provisionBaseWorkspace({
+          repo,
+          baseRef,
+          jobId,
+          ...(createBranch ? { createBranch } : {}),
+          localPath: fixture.clone,
+          remoteUrl: `file://${fixture.remote}`,
+          token: "unused",
+          worktreesRoot: join(fixture.root, "worktrees"),
+          logger,
+        }),
+    });
+
+    expect(outcome).toMatchObject({ status: "succeeded", reason: "needs_info" });
+    // The implement path really provisioned our branch inside the fixture repository.
+    const branch = (
+      await runGitOrThrow(["rev-parse", "--verify", "gh-bot/issue-11"], { cwd: fixture.clone })
+    ).stdout.trim();
+    expect(branch).toMatch(/^[0-9a-f]{40}$/);
+    expect(state.sessions.at(-1)?.metadata.kind).toBe("ready-implement");
+    expect(state.sessions.at(-1)?.agent).toBe("gh-implement");
   });
 
   test("disabling the implement branch says so", async () => {

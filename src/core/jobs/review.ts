@@ -14,7 +14,7 @@ import type { Logger } from "../log.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
 import { readOnlyPermissions } from "../policy/permissions.ts";
-import { publishBudgetNotice } from "./budget-notice.ts";
+import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
 import { ContractSessionError, runContractSession } from "./session-run.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
@@ -215,18 +215,12 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
         sessionId = run.sessionId;
       } catch (error) {
         if (!(error instanceof ContractSessionError)) throw error;
-        if (error.reason === "budget" || error.reason === "daily-cap") {
-          await publishBudgetNotice(
+        if (
+          await handleBudgetStop(
             { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-            {
-              repo: job.repo,
-              number: prNumber,
-              jobId: job.id,
-              reason: error.reason,
-              kind: "review",
-              ...(error.reason === "budget" ? { spend: error.spend } : { daily: error.spend }),
-            },
-          );
+            { error, repo: job.repo, number: prNumber, jobId: job.id, kind: "review" },
+          )
+        ) {
           phase("budget-notice");
         }
         return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path };

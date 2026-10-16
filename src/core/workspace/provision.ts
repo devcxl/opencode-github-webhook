@@ -121,8 +121,10 @@ async function addWorktree(input: {
   await rm(input.workspacePath, { recursive: true, force: true });
   await mkdir(dirname(input.workspacePath), { recursive: true });
 
+  // `-B` (create or reset): re-running the same job must start from the base tip again, and the
+  // branch lives in our own namespace (`gh-bot/...`) so resetting it cannot touch a human's work.
   const args = input.createBranch
-    ? ["worktree", "add", "-b", input.createBranch, input.workspacePath, input.revision]
+    ? ["worktree", "add", "-B", input.createBranch, input.workspacePath, input.revision]
     : ["worktree", "add", "--detach", input.workspacePath, input.revision];
   await runGitOrThrow(args, { ...input.git, cwd: input.sourceRepo });
 }

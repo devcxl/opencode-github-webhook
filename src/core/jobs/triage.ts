@@ -16,7 +16,7 @@ import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
 import { classifyIssue } from "./classify.ts";
-import { publishBudgetNotice } from "./budget-notice.ts";
+import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
 import { ContractSessionError } from "./session-run.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 
@@ -140,18 +140,12 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
       );
     } catch (error) {
       if (error instanceof ContractSessionError) {
-        if (error.reason === "budget" || error.reason === "daily-cap") {
-          await publishBudgetNotice(
+        if (
+          await handleBudgetStop(
             { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-            {
-              repo: job.repo,
-              number: issueNumber,
-              jobId: job.id,
-              reason: error.reason,
-              kind: "triage",
-              ...(error.reason === "budget" ? { spend: error.spend } : { daily: error.spend }),
-            },
-          );
+            { error, repo: job.repo, number: issueNumber, jobId: job.id, kind: "triage" },
+          )
+        ) {
           phase("budget-notice");
         }
         return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };

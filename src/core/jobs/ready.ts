@@ -18,11 +18,13 @@ import { issueBodyHash } from "../router/route.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { spentToday } from "../store/budget.ts";
 import { appendJobEvent } from "../store/db.ts";
-import { publishBudgetNotice } from "./budget-notice.ts";
+import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
 import { ContractSessionError, runContractSession } from "./session-run.ts";
 import { classifyIssue } from "./classify.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
+import type { TestRunResult } from "../workspace/test-run.ts";
+import { runImplement } from "./implement.ts";
 
 /** Stable per-repository directory for text-only sessions (see core/workspace/scratch.ts). */
 export type ScratchDirProvider = (input: { repo: string }) => Promise<string>;
@@ -34,7 +36,17 @@ export interface ReadyJobDeps {
   runtime: BotSessionRuntime;
   /** Directory for the classification session; the reply itself runs in the checkout. */
   scratchDir: ScratchDirProvider;
-  provisionBase: (request: { repo: string; baseRef: string; jobId: string }) => Promise<BaseWorkspace>;
+  provisionBase: (request: {
+    repo: string;
+    baseRef: string;
+    jobId: string;
+    createBranch?: string;
+    /** Reuse the operator's clone / a non-default remote, exactly like the review path does. */
+    localPath?: string;
+    remoteUrl?: string;
+  }) => Promise<BaseWorkspace>;
+  /** Runs the repository's configured test command (the host supplies the scrubbed environment). */
+  runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
   removeWorkspace: (workspace: BaseWorkspace, logger: import("../log.ts").Logger) => Promise<void>;
   model?: ModelRef;
   now?: () => number;
@@ -152,33 +164,17 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       );
     } catch (error) {
       if (!(error instanceof ContractSessionError)) throw error;
-      if (error.reason === "budget" || error.reason === "daily-cap") {
-        await publishBudgetNotice(
+      if (
+        await handleBudgetStop(
           { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-          {
-            repo: job.repo,
-            number: issueNumber,
-            jobId: job.id,
-            reason: error.reason,
-            kind: "ready",
-            ...(error.reason === "budget"
-              ? { spend: error.spend }
-              : { daily: error.spend }),
-          },
-        );
+          { error, repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready" },
+        )
+      ) {
         phase("budget-notice");
       }
       return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
     }
     phase("intent", `${classification.intent} (${classification.confidence}, reused=${classification.reused})`);
-
-    if (classification.intent !== "question") {
-      // The implement branch arrives with #15 (worktree + branch + real test command + publish).
-      return {
-        status: "skipped",
-        reason: repoConfig.ready.implement.enabled ? "implement-path-pending" : "implement-disabled",
-      };
-    }
 
     // Do not even fetch a checkout when the day's allowance is already gone.
     const spentTodayUsd = spentToday(db, now());
@@ -205,6 +201,30 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
     }
 
     const baseRef = repoConfig.baseBranch ?? (await getRepoDefaultBranch(deps.github, job.repo));
+
+    if (classification.intent !== "question") {
+      if (!repoConfig.ready.implement.enabled) return { status: "skipped", reason: "implement-disabled" };
+      return await runImplement(
+        {
+          config: deps.config,
+          github: deps.github,
+          writes: deps.writes,
+          runtime: deps.runtime,
+          provisionBase: (request) =>
+            deps.provisionBase({
+              ...request,
+              ...(repoConfig.localPath ? { localPath: repoConfig.localPath } : {}),
+              ...(repoConfig.remoteUrl ? { remoteUrl: repoConfig.remoteUrl } : {}),
+            }),
+          removeWorkspace: deps.removeWorkspace,
+          runTests: deps.runTests,
+          ...(deps.model ? { model: deps.model } : {}),
+          now,
+        },
+        { job, db, logger, issue, baseRef, phase },
+      );
+    }
+
     const workspace = await deps.provisionBase({ repo: job.repo, baseRef, jobId: job.id });
     phase("workspace-ready", `${workspace.path} @ ${baseRef} (${workspace.baseSha.slice(0, 7)})`);
 
@@ -255,18 +275,12 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
         sessionId = run.sessionId;
       } catch (error) {
         if (!(error instanceof ContractSessionError)) throw error;
-        if (error.reason === "budget" || error.reason === "daily-cap") {
-          await publishBudgetNotice(
+        if (
+          await handleBudgetStop(
             { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-            {
-              repo: job.repo,
-              number: issueNumber,
-              jobId: job.id,
-              reason: error.reason,
-              kind: "ready",
-              ...(error.reason === "budget" ? { spend: error.spend } : { daily: error.spend }),
-            },
-          );
+            { error, repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready" },
+          )
+        ) {
           phase("budget-notice");
         }
         return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path };
