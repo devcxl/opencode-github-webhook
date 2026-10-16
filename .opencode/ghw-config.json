@@ -1,0 +1,15 @@
+{
+  "listen": { "enabled": false, "port": 8080, "secretEnv": "GHW_WEBHOOK_SECRET" },
+  "forward": { "enabled": true, "events": ["pull_request", "issues"] },
+  "repos": {
+    "devcxl/opencode-github-webhook": {
+      "baseBranch": "main",
+      "localPath": "/home/devcxl/Projects/OpenCodePlugins/opencode-github-webhook",
+      "testCommand": "bun test"
+    }
+  },
+  "limits": { "triageTimeoutMs": 3600000 },
+  "reconcile": { "enabled": true, "intervalMs": 900000 },
+  "dryRun": false,
+  "logLevel": "info"
+}

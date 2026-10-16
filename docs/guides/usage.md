@@ -94,6 +94,28 @@
 手工联调用 `gh webhook forward` 时：**URL 一定写 `127.0.0.1`，不要写 `localhost`**（会解析成 IPv6 `::1`，插件只监听 IPv4，
 事件会静默丢失）。转发器不会自动回收，用完请手动删（GitHub 每事件类型上限 20 个 hook）。
 
+### 3.5 装进"opencode 后台服务"模式时的两条实测教训
+
+opencode 常驻时（`opencode serve --service`）安装方式与前台不同，下面两条是 2026-10-16 在 opencode 2.0.29 上实测出来的：
+
+1. **环境变量必须出现在"运行 opencode 的进程"里**。`opencode service set env NAME VALUE` 只把值写进 `~/.config/opencode/service.json`，
+   而 `opencode service restart` **不会**把它注入新进程（新进程 `environ` 里没有这两个变量，插件于是按设计启动失败并报
+   `webhook secret is not configured`）。可靠顺序是：
+   ```bash
+   opencode service stop
+   opencode service set env GHW_WEBHOOK_SECRET "<secret>"
+   opencode service set env GHW_GITHUB_TOKEN "$(gh auth token)"
+   opencode service start        # 这次新进程确实带上两个变量
+   ```
+   （另一条同样可靠的路子：在启动 opencode 的 shell 里 export，再重启 opencode。）
+2. **三个 agent 必须定义在"所有会话目录都看得见"的地方**。会话跑在**工作树/scratch** 目录里（在项目目录之外），
+   把 agent 只写进项目的 `.opencode/opencode.json` 时，那些目录查不到 agent（`GET /api/agent?location[…]` 里没有 `gh-*`），
+   会话不产出任何文本，任务终态是 `invalid-output` —— 看起来像模型问题，其实是作用域问题。把三个 agent 放进
+   **全局** `~/.config/opencode/opencode.json` 即可（实测：scratch 目录随后也能查到 `gh-*`）。
+
+插件的 `plugins` 条目本身可以留在项目配置里（只在那个项目激活）；实测该 location 的插件状态为 `active` 并自建了 dev webhook。
+另外：后台服务模式下插件的日志随 opencode 的 stdout 走（没有独立日志文件），排查时优先用控制面 `status`，或把 opencode 前台输出重定向到文件。
+
 ## 4. 配置参考
 
 全部 key（未知的顶层 key 会**报错**而不是被忽略，防手滑）：
