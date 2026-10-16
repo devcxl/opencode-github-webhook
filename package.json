@@ -1,0 +1,19 @@
+{
+  "name": "opencode-github-webhook",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "opencode v2 plugin: GitHub webhook driven PR review, issue triage, and ready-issue automation",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.0.30",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.3",
+    "typescript": "^7.0.2"
+  }
+}
