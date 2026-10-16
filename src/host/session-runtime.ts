@@ -109,8 +109,24 @@ export function createSessionRuntime(options: {
       }
     },
 
-    assistantText(sessionID) {
-      return collector.latest(sessionID);
+    lastAssistantMessageId(sessionID) {
+      return collector.latest(sessionID)?.assistantMessageID ?? null;
+    },
+
+    async waitForAssistantText(sessionID, textOptions) {
+      const since = textOptions?.since ?? null;
+      const graceMs = textOptions?.graceMs ?? 5000;
+      const pollMs = textOptions?.pollMs ?? 150;
+      const deadline = Date.now() + graceMs;
+      for (;;) {
+        const entry = collector.latest(sessionID);
+        if (entry && entry.assistantMessageID !== since) return entry.text;
+        if (Date.now() >= deadline) {
+          logger.warn("no assistant text arrived for this session", { sessionID, since, graceMs });
+          return entry && entry.assistantMessageID !== since ? entry.text : null;
+        }
+        await sleep(pollMs);
+      }
     },
 
     async cost(sessionID) {

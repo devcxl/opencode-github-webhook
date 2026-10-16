@@ -21,6 +21,27 @@ export const reviewResult = z.object({
 export type ReviewComment = z.infer<typeof reviewComment>;
 export type ReviewResult = z.infer<typeof reviewResult>;
 
+/** The triage contract (design §5.3). `intent` drives the M3 `ready` flow. */
+export const triageLabels = z
+  .array(
+    z.object({
+      name: z.string().min(1).max(50),
+      confidence: z.number().min(0).max(1).default(0.5),
+    }),
+  )
+  .max(10)
+  .default([]);
+
+export const triageResult = z.object({
+  intent: z.enum(["question", "feature", "bug", "docs", "chore", "invalid"]),
+  confidence: z.number().min(0).max(1).default(0.5),
+  labels: triageLabels,
+  comment: z.string().max(4000).nullable().default(null),
+});
+
+export type TriageResult = z.infer<typeof triageResult>;
+export type TriageLabel = z.infer<typeof triageLabels>[number];
+
 const SEVERITY_ORDER: readonly string[] = ["nit", "minor", "major", "blocking"];
 
 export function severityAtLeast(severity: string, minimum: string): boolean {

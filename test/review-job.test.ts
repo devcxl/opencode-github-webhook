@@ -44,6 +44,8 @@ function makeFakes(options: {
 }): Fakes {
   const fakes: Fakes = { githubCalls: [], prompts: [], created: [], waits: [], interrupts: [], workspacesRemoved: [] };
   queueTexts = Array.isArray(options.text) ? [...options.text] : [options.text];
+  lastMessageId = null;
+  messageCounter = 0;
   fakesState = {
     texts: queueTexts,
     reviews: options.reviews ?? [],
@@ -55,6 +57,8 @@ function makeFakes(options: {
 }
 
 let queueTexts: string[] = [];
+let lastMessageId: string | null = null;
+let messageCounter = 0;
 let fakesState: {
   texts: string[];
   reviews: unknown[];
@@ -130,7 +134,11 @@ function makeRuntime(): BotSessionRuntime {
     async interrupt(sessionID) {
       fakesState.fakes.interrupts.push(sessionID);
     },
-    assistantText() {
+    lastAssistantMessageId() {
+      return lastMessageId;
+    },
+    async waitForAssistantText() {
+      lastMessageId = `msg_${++messageCounter}`;
       return fakesState.texts.shift() ?? "";
     },
     async cost() {

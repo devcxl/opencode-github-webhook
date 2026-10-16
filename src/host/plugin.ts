@@ -2,12 +2,14 @@ import { Plugin } from "@opencode/plugin";
 import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core/config.ts";
 import { createGitHubClient } from "../core/github/client.ts";
 import { createWriteQueue } from "../core/github/writeQueue.ts";
-import { createTextCollector } from "../core/session/text-collector.ts";
 import { createReviewHandler } from "../core/jobs/review.ts";
+import { createTriageHandler } from "../core/jobs/triage.ts";
 import type { JobHandler } from "../core/jobs/types.ts";
 import { createLogger } from "../core/log.ts";
-import { defaultConfigPath, defaultDbPath, worktreesDir } from "../core/state.ts";
+import { createTextCollector } from "../core/session/text-collector.ts";
+import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../core/state.ts";
 import { openDatabase } from "../core/store/db.ts";
+import { prepareScratchDir, scratchPath } from "../core/workspace/scratch.ts";
 import { provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReceiver } from "./receiver.ts";
@@ -60,6 +62,7 @@ export default Plugin.define({
     const github = createGitHubClient({ apiBase: config.github.apiBase, token, logger });
     const writes = createWriteQueue({ minIntervalMs: config.limits.writeMinIntervalMs, logger });
     const worktreesRoot = worktreesDir();
+    const scratchRoot = scratchDir();
 
     const handlers: Record<string, JobHandler> = {
       review: createReviewHandler({
@@ -77,6 +80,14 @@ export default Plugin.define({
             logger,
           }),
         remove: (workspace, removeLogger) => removeWorkspace(workspace, removeLogger),
+      }),
+      triage: createTriageHandler({
+        config,
+        github,
+        writes,
+        runtime,
+        scratchDir: ({ repo }) =>
+          prepareScratchDir(scratchPath(scratchRoot, repo), `Scratch directory for opencode-github-webhook triage sessions of ${repo}.`),
       }),
     };
 

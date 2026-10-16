@@ -65,6 +65,7 @@ export function createReceiver(options: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelay = config.listen.rebindBaseMs;
   let stopped = false;
+  let bindFailures = 0;
 
   const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -183,14 +184,15 @@ export function createReceiver(options: {
     try {
       server = Bun.serve({ hostname: host, port, fetch: (request) => handle(request).catch(serverError) });
       retryDelay = config.listen.rebindBaseMs;
+      bindFailures = 0;
       logger.info("listener bound", { host, port: server.port, path });
     } catch (error) {
-      logger.warn("listener bind failed; will retry", {
-        host,
-        port,
-        retryInMs: retryDelay,
-        error: (error as Error).message,
-      });
+      bindFailures += 1;
+      // Several plugin instances (one per location) race for the same port; only the first few
+      // failures are interesting, the rest would just flood the log.
+      const details = { host, port, retryInMs: retryDelay, failure: bindFailures, error: (error as Error).message };
+      if (bindFailures <= 2) logger.warn("listener bind failed; will retry", details);
+      else logger.debug("listener bind failed again; will retry", details);
       scheduleRetry();
     }
   };

@@ -335,6 +335,18 @@ export function recoverStaleRunning(
 }
 
 /**
+ * Put a claimed job back in the queue without touching the attempt counter. Used for bounded
+ * retries of jobs whose session simply timed out (design §9.3).
+ */
+export function rescheduleJob(db: Database, id: string, reason: string): Job | null {
+  const changed = db.run(
+    "update jobs set status = 'queued', started_at = null, finished_at = null, reason = ? where id = ? and status = 'running'",
+    [reason, id],
+  ).changes;
+  return changed > 0 ? getJob(db, id) : null;
+}
+
+/**
  * Control-plane only: move a terminal job back to the queue. Attempts are kept so an operator
  * retry cannot turn into an unbounded loop.
  */

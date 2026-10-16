@@ -52,7 +52,7 @@ describe("router: review path", () => {
   test("ignores other actions and other events", () => {
     expect(decide("pull_request", payload(), "closed")).toMatchObject({ kind: "none", reason: "action-not-handled:closed" });
     expect(decide("push", payload(), null)).toMatchObject({ kind: "none", reason: "event-not-handled:push" });
-    expect(decide("issues", payload(), "opened")).toMatchObject({ kind: "none", reason: "event-not-handled:issues" });
+    expect(decide("issues", payload(), "opened")).toMatchObject({ kind: "none", reason: "no-issue-facts" });
   });
 
   test("ignores an unconfigured repository", () => {
@@ -97,5 +97,79 @@ describe("router: review path", () => {
     const first = decide("pull_request", payload());
     const second = decide("pull_request", payload({}, { head: { sha: "def456", repo: { full_name: "devcxl/xxxxxxxx" } } }));
     expect(first.kind === "review" && second.kind === "review" && first.dedupeKey !== second.dedupeKey).toBe(true);
+  });
+});
+
+function issuePayload(options: { association?: string; title?: string; body?: string; isPull?: boolean } = {}) {
+  return {
+    action: "opened",
+    repository: { full_name: "devcxl/xxxxxxxx" },
+    sender: { login: "reporter", type: "User" },
+    issue: {
+      number: 11,
+      title: options.title ?? "App crashes on empty input",
+      body: options.body ?? "Steps: open the app, press Run, it crashes.",
+      author_association: options.association ?? "NONE",
+      ...(options.isPull ? { pull_request: { url: "https://api.github.com/repos/x/y/pulls/11" } } : {}),
+    },
+  };
+}
+
+describe("router: triage path", () => {
+  test("routes issues.opened to a triage job", () => {
+    const result = decide("issues", issuePayload());
+    expect(result).toMatchObject({ kind: "triage", repo: "devcxl/xxxxxxxx", targetNumber: 11, headSha: null });
+    if (result.kind === "triage") expect(result.dedupeKey).toMatch(/^triage:devcxl\/xxxxxxxx#11@[0-9a-f]{16}$/);
+  });
+
+  test("accepts reopened and edited", () => {
+    expect(decide("issues", issuePayload(), "reopened").kind).toBe("triage");
+    expect(decide("issues", issuePayload(), "edited").kind).toBe("triage");
+  });
+
+  test("a pull request in the issues stream is not triaged", () => {
+    expect(decide("issues", issuePayload({ isPull: true }))).toMatchObject({
+      kind: "none",
+      reason: "issue-is-pull-request",
+    });
+  });
+
+  test("an edit produces a new dedupe key, a replay does not", () => {
+    const first = decide("issues", issuePayload());
+    const replay = decide("issues", issuePayload());
+    const edited = decide("issues", issuePayload({ body: "Steps changed: press Run twice." }));
+    expect(first.kind === "triage" && replay.kind === "triage" && first.dedupeKey).toBe(
+      replay.kind === "triage" ? replay.dedupeKey : "",
+    );
+    expect(edited.kind === "triage" && edited.dedupeKey).not.toBe(first.kind === "triage" ? first.dedupeKey : "");
+  });
+
+  test("honours the association gate when configured", () => {
+    const gated = validateConfig({
+      repos: { "devcxl/xxxxxxxx": { triage: { allowedAssociations: ["OWNER", "MEMBER", "COLLABORATOR"] } } },
+    });
+    const none = route({ event: "issues", action: "opened", payload: issuePayload(), config: gated });
+    expect(none).toMatchObject({ kind: "none", reason: "association-not-allowed:NONE" });
+
+    const member = route({
+      event: "issues",
+      action: "opened",
+      payload: issuePayload({ association: "MEMBER" }),
+      config: gated,
+    });
+    expect(member.kind).toBe("triage");
+  });
+
+  test("ignores bots and repositories with triage disabled", () => {
+    expect(decide("issues", issuePayload({}), "opened")).toBeTruthy();
+    const botBody = issuePayload();
+    botBody.sender = { login: "renovate[bot]", type: "Bot" } as never;
+    expect(decide("issues", botBody)).toMatchObject({ kind: "none", reason: "sender-is-bot" });
+
+    const off = validateConfig({ repos: { "devcxl/xxxxxxxx": { triage: { enabled: false } } } });
+    expect(route({ event: "issues", action: "opened", payload: issuePayload(), config: off })).toMatchObject({
+      kind: "none",
+      reason: "triage-disabled",
+    });
   });
 });

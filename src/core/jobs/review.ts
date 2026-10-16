@@ -14,7 +14,7 @@ import type { Logger } from "../log.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { parseContract } from "../output/parse.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
-import { reviewPermissions } from "../policy/permissions.ts";
+import { readOnlyPermissions } from "../policy/permissions.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
@@ -145,7 +145,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
           number: prNumber,
           headSha: pr.headSha,
         },
-        permissions: reviewPermissions(),
+        permissions: readOnlyPermissions(),
         model: deps.model,
       });
       sessionId = session.id;
@@ -187,10 +187,11 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       }
       phase("idle");
 
-      let text = deps.runtime.assistantText(sessionId) ?? "";
+      let text = (await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "";
       let parsed = parseContract(text, reviewResult);
       if (!parsed.ok) {
         logger.warn("review output did not match the contract; asking once more", { errors: parsed.errors });
+        const previous = deps.runtime.lastAssistantMessageId(sessionId);
         await deps.runtime.prompt(sessionId, REVIEW_RETRY_PROMPT(parsed.errors));
         const second = await deps.runtime.wait(sessionId, {
           timeoutMs: Math.min(deps.config.limits.reviewTimeoutMs, 5 * 60 * 1000),
@@ -199,7 +200,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
           await deps.runtime.interrupt(sessionId);
           return { status: "expired", reason: "session-timeout-retry", sessionId, worktree: workspace.path };
         }
-        text = deps.runtime.assistantText(sessionId) ?? "";
+        text = (await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "";
         parsed = parseContract(text, reviewResult);
         if (!parsed.ok) {
           logger.error("review output still invalid after one retry", { errors: parsed.errors });

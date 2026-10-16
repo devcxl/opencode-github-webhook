@@ -24,6 +24,14 @@ export interface WaitOptions {
   pollMs?: number;
 }
 
+/** Assistants answers arrive as durable events that can lag behind the idle signal (design §5.2). */
+export interface WaitForTextOptions {
+  /** Only accept an answer whose message id differs from this one (null = any answer). */
+  since?: string | null;
+  graceMs?: number;
+  pollMs?: number;
+}
+
 /**
  * Everything a job needs from opencode, expressed without any plugin API types so that jobs stay
  * host agnostic (design §3) and can be exercised with fakes in tests.
@@ -38,8 +46,10 @@ export interface BotSessionRuntime {
   prompt(sessionID: string, text: string): Promise<void>;
   wait(sessionID: string, options: WaitOptions): Promise<"idle" | "timeout">;
   interrupt(sessionID: string): Promise<void>;
-  /** Last assistant text captured from the event stream. */
-  assistantText(sessionID: string): string | null;
+  /** Message id of the newest assistant answer captured so far, or null. */
+  lastAssistantMessageId(sessionID: string): string | null;
+  /** Wait for an assistant answer newer than `since`; returns null when none arrives in time. */
+  waitForAssistantText(sessionID: string, options?: WaitForTextOptions): Promise<string | null>;
   cost(sessionID: string): Promise<{ usd: number; tokens: number } | null>;
   forget(sessionID: string): void;
 }

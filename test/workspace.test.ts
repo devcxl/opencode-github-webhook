@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createLogger } from "../src/core/log.ts";
 import { runGit, runGitOrThrow } from "../src/core/workspace/git.ts";
 import { provisionWorkspace, removeWorkspace } from "../src/core/workspace/provision.ts";
+import { prepareScratchDir, scratchPath } from "../src/core/workspace/scratch.ts";
 import { tempDir } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });
@@ -54,6 +55,20 @@ async function makeFakeRemote(): Promise<{ remote: string; root: string; headSha
   await runGitOrThrow(["update-ref", "refs/pull/1/head", headSha], { cwd: remote });
   return { remote, root, headSha };
 }
+
+describe("scratch directories", () => {
+  test("are stable per repository so a job does not add a new opencode location", async () => {
+    const root = tempDir("ghw-scratch-");
+    cleanups.push(root);
+    const path = scratchPath(root, "devcxl/opencode-github-webhook");
+    expect(path).toBe(join(root, "devcxl__opencode-github-webhook"));
+    expect(scratchPath(root, "devcxl/opencode-github-webhook")).toBe(path);
+
+    await prepareScratchDir(path, "first job");
+    await prepareScratchDir(path, "second job");
+    expect(await readFile(join(path, "README.txt"), "utf8")).toContain("second job");
+  });
+});
 
 describe("workspace provisioning", () => {
 

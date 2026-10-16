@@ -32,6 +32,14 @@ const repoConfig = z.object({
       /** Never invent labels that do not exist in the repository unless this is true. */
       createMissingLabels: z.boolean().default(false),
       labels: z.record(z.string(), labelDefinition).prefault({}),
+      /** Who may trigger triage by opening an issue; empty means "no restriction" (design §8.1). */
+      allowedAssociations: z.array(z.string()).default([]),
+      /** Label used when nothing reaches minConfidence; applied only if it already exists. */
+      fallbackLabel: z.string().default("needs-triage"),
+      /** Cost guard: triage jobs per repository per rolling 24h (design §9.5). */
+      maxPerDay: z.number().int().positive().default(50),
+      /** Post the clarifying question from the contract as an issue comment. */
+      postComment: z.boolean().default(false),
     })
     .prefault({}),
   ready: z
@@ -92,6 +100,9 @@ const schema = z.object({
       dailyUsd: z.number().positive().default(10),
       writeMinIntervalMs: z.number().int().positive().default(1200),
       reviewTimeoutMs: z.number().int().positive().default(600_000),
+      triageTimeoutMs: z.number().int().positive().default(300_000),
+      /** Bounded retries: a session that times out is retried once by default (design §9.3). */
+      maxAttempts: z.number().int().min(1).max(5).default(2),
       implementTimeoutMs: z.number().int().positive().default(1_800_000),
     })
     .prefault({}),

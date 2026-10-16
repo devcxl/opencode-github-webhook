@@ -3,7 +3,7 @@ import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
 import type { JobHandler, JobOutcome } from "../core/jobs/types.ts";
 import { appendJobEvent } from "../core/store/db.ts";
-import { claimNextJob, finishJob, recoverStaleRunning, type Job } from "../core/store/jobs.ts";
+import { claimNextJob, finishJob, recoverStaleRunning, rescheduleJob, type Job } from "../core/store/jobs.ts";
 
 export interface WorkerLoop {
   start(): void;
@@ -60,6 +60,16 @@ export function createWorkerLoop(options: {
 
     try {
       const outcome = await processJob(job);
+
+      // A session timeout is usually provider flakiness, not a bad job: retry it once, bounded by
+      // limits.maxAttempts. Anything else is terminal (design §9.3).
+      if (outcome.status === "expired" && job.attempts < config.limits.maxAttempts) {
+        rescheduleJob(db, job.id, `retry after ${outcome.reason ?? "timeout"} (attempt ${job.attempts})`);
+        appendJobEvent(db, job.id, "requeued", outcome.reason ?? "timeout", now());
+        jobLogger.warn("job requeued after a timeout", { attempts: job.attempts, reason: outcome.reason });
+        return true;
+      }
+
       finishJob(
         db,
         {

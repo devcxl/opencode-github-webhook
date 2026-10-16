@@ -37,7 +37,7 @@ function denies(actions: readonly string[], patterns: readonly string[], effect:
  * Session-scoped rules are evaluated after the agent's own rules and the last match wins
  * (docs/research §A7.1), so these act as the innermost belt for every bot session.
  */
-export function reviewPermissions(): PermissionRule[] {
+export function readOnlyPermissions(): PermissionRule[] {
   return [
     ...denies(["read", "grep", "glob", "list"], SECRET_READ_PATTERNS, "deny"),
     ...denies(READ_ONLY_DENIED_ACTIONS, ["*"], "deny"),
