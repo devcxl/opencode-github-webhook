@@ -230,10 +230,11 @@ export default Plugin.define({
       configPath,
       dbPath,
       dryRun: config.dryRun,
-      listener: receiver.port ?? "unbound",
+      listener: config.listen.enabled ? (receiver.port ?? "unbound") : "disabled",
       repos: Object.keys(config.repos),
       handlers: Object.keys(handlers),
       reconcile: config.reconcile,
+      forward: config.forward,
       guard: guard.stats(),
     });
 

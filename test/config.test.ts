@@ -25,6 +25,19 @@ describe("config", () => {
     expect(repo?.allowForks).toBe(false);
   });
 
+  test("both ingresses are on by default, and the forward channel subscribes to what we route", () => {
+    const config = validateConfig({});
+    expect(config.listen.enabled).toBe(true);
+    expect(config.forward.enabled).toBe(true);
+    expect(config.forward.events).toEqual(["pull_request", "issues"]);
+  });
+
+  test("rejects an empty or non-string forward event list", () => {
+    expect(() => validateConfig({ forward: { events: [] } })).toThrow(ConfigError);
+    expect(() => validateConfig({ forward: { events: [""] } })).toThrow(ConfigError);
+    expect(() => validateConfig({ forward: { events: ["issues", 7] } })).toThrow(ConfigError);
+  });
+
   test("rejects unknown top-level keys (typo protection)", () => {
     expect(() => validateConfig({ dryrun: true })).toThrow(ConfigError);
   });

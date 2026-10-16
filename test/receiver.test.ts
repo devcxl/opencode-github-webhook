@@ -187,6 +187,33 @@ describe("receiver (request path)", () => {
   });
 });
 
+describe("receiver (http ingress switch)", () => {
+  test("listen.enabled: false never binds, and says so", () => {
+    const lines: { msg: string }[] = [];
+    const db = openDatabase(tempDbPath());
+    const config = validateConfig({
+      listen: { secret: SECRET, port: 0, enabled: false },
+      repos: { "devcxl/xxxxxxxx": {} },
+    });
+    const receiver = createReceiver({
+      config,
+      db,
+      logger: createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
+      secret: SECRET,
+    });
+
+    receiver.start();
+
+    expect(receiver.listening).toBe(false);
+    expect(receiver.port).toBeNull();
+    expect(lines.some((line) => line.msg.includes("http ingress disabled"))).toBe(true);
+    expect(lines.some((line) => line.msg.includes("listener bound"))).toBe(false);
+    expect(lines.some((line) => line.msg.includes("listener bind failed"))).toBe(false);
+    receiver.stop();
+    db.close();
+  });
+});
+
 describe("receiver (socket)", () => {
   test("binds a real port and serves /healthz over TCP", async () => {
     const { receiver, db } = setup();

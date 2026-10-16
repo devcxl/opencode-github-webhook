@@ -77,6 +77,8 @@ const schema = z.object({
     .prefault({}),
   listen: z
     .object({
+      /** Turn the HTTP ingress off completely when the forward channel carries the deliveries. */
+      enabled: z.boolean().default(true),
       host: z.string().min(1).default("127.0.0.1"),
       port: z.number().int().min(0).max(65535).default(8080),
       path: z.string().min(1).default("/webhook"),
@@ -95,6 +97,19 @@ const schema = z.object({
       review: z.string().default("gh-review"),
       triage: z.string().default("gh-triage"),
       implement: z.string().default("gh-implement"),
+    })
+    .prefault({}),
+  /**
+   * The forward channel (ADR 0004, spec #22): the plugin creates the dev webhook and holds the
+   * event stream itself, so no external `gh webhook forward` process is needed. It is an addition
+   * to the HTTP listener, not a replacement: `listen.enabled` stays true unless the operator
+   * deliberately turns the port off.
+   */
+  forward: z
+    .object({
+      enabled: z.boolean().default(true),
+      /** Only the events the router handles; anything else would only produce ignored deliveries. */
+      events: z.array(z.string().min(1)).min(1).default(["pull_request", "issues"]),
     })
     .prefault({}),
   reconcile: z
