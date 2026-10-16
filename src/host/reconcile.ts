@@ -87,7 +87,13 @@ export function createReconciler(options: {
             targetNumber: request.targetNumber,
             headSha: request.kind === "review" ? request.dedupeKey.split("@").at(-1) ?? null : null,
             dedupeKey: request.dedupeKey,
-            payload: JSON.stringify({ source: "reconcile", reason: request.reason }),
+            // `sender` is what the ready handler authorises against; it comes from the issue
+            // timeline (GitHub's own record of who applied the label), never from the model.
+            payload: JSON.stringify({
+              source: "reconcile",
+              reason: request.reason,
+              ...(request.actor ? { sender: { login: request.actor } } : {}),
+            }),
             priority: request.priority,
           });
           if (inserted) queued.push(request);

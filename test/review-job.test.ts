@@ -164,6 +164,9 @@ function makeRuntime(): BotSessionRuntime {
     async cost() {
       return { usd: fakesState.costUsd, tokens: fakesState.costTokens };
     },
+    ownsSession() {
+      return true;
+    },
     forget() {},
   };
 }
@@ -281,9 +284,9 @@ describe("review job", () => {
     expect(prompt).toContain("new version of the file");
     expect(prompt).toContain("`app.ts`: 10-14");
 
-    // The session is created in the worktree with the review agent and the secret-read denial rules.
+    // The session is created in the worktree with the review agent. Its permission rules come from
+    // the guard policy for that agent, which is the host runtime's job (see guard.test.ts).
     expect(fakes.created[0]).toMatchObject({ agent: "gh-review", directory: "/tmp/ghw-test-worktrees/job-1" });
-    expect(fakes.created[0]!.permissions?.some((rule) => rule.action === "read" && rule.effect === "deny")).toBe(true);
     expect(fakes.created[0]!.metadata).toMatchObject({ source: "github-webhook", kind: "review", headSha: HEAD_SHA });
 
     expect(fakes.githubCalls.some((call) => call.method === "POST")).toBe(false);

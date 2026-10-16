@@ -176,6 +176,9 @@ function makeRuntime(): BotSessionRuntime {
     async cost() {
       return { usd: state.costUsd, tokens: 123 };
     },
+    ownsSession() {
+      return true;
+    },
     forget() {},
   };
 }
@@ -288,13 +291,12 @@ describe("ready job: reply path", () => {
     expect(posts[0]!.body.body).toContain("<!-- ghw:ready-1 -->");
     expect(posts[0]!.body.body).toContain("123 tokens");
 
-    // The reply session runs in the read-only checkout, with read-only permissions.
+    // The reply session runs in the isolated checkout, with the agent that owns its permissions.
     expect(state.sessions).toHaveLength(1);
     expect(state.sessions[0]).toMatchObject({
       agent: "gh-implement",
       directory: `/tmp/ghw-test-worktrees/devcxl__xxxxxxxx/ready-1`,
     });
-    expect(state.sessions[0]!.permissions?.some((rule) => rule.action === "edit" && rule.effect === "deny")).toBe(true);
     expect(state.provisioned).toEqual([`/tmp/ghw-test-worktrees/devcxl__xxxxxxxx/ready-1@main`]);
     expect(state.removed).toEqual([`/tmp/ghw-test-worktrees/devcxl__xxxxxxxx/ready-1`]);
 

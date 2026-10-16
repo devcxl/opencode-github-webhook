@@ -115,6 +115,7 @@ describe("reconcile planner: ready issues", () => {
         dedupeKey: `ready:${REPO}#11@hash1`,
         priority: 30,
         reason: "ready-label-by:devcxl",
+        actor: "devcxl",
       },
     ]);
   });

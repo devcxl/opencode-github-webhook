@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
 import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core/config.ts";
 import { createGitHubClient } from "../core/github/client.ts";
@@ -8,6 +9,7 @@ import { createReadyHandler } from "../core/jobs/ready.ts";
 import { createTriageHandler } from "../core/jobs/triage.ts";
 import type { JobHandler } from "../core/jobs/types.ts";
 import { createLogger } from "../core/log.ts";
+import type { BotSessionRuntime } from "../core/session/runtime.ts";
 import { createTextCollector } from "../core/session/text-collector.ts";
 import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../core/state.ts";
 import { openDatabase } from "../core/store/db.ts";
@@ -20,6 +22,9 @@ import {
   remoteUrlFor,
   removeWorkspace,
 } from "../core/workspace/provision.ts";
+import { createGuard, type Guard } from "./guard.ts";
+import { guardFor, registerGuard, unregisterGuard } from "./guard-registry.ts";
+import { processState } from "./process-state.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReconciler } from "./reconcile.ts";
 import { createReceiver } from "./receiver.ts";
@@ -34,9 +39,20 @@ function resolveToken(config: Config): string {
   return token;
 }
 
+/**
+ * opencode loads a plugin instance per location and evaluates that instance's hooks for requests in
+ * that location (docs/research §C15), and each instance has its own module registry — so the daemon
+ * lives on `globalThis` (process-state.ts), not in a module variable. Three instances meant three
+ * workers draining one queue and three listeners fighting for one port, seen live.
+ *
+ * So: the first location builds the daemon, every location registers its own guard hooks.
+ */
+
 export default Plugin.define({
   id: "github-webhook",
   async setup(ctx) {
+    const context = ctx as unknown as PluginSessionContext & { location?: { directory?: string } };
+    const directory = context.location?.directory ?? "unknown";
     const configPath = typeof ctx.options.configPath === "string" ? ctx.options.configPath : defaultConfigPath();
     const config = loadConfigFile(configPath);
     const logger = createLogger({ level: config.logLevel });
@@ -51,6 +67,33 @@ export default Plugin.define({
       throw error;
     }
 
+    const worktreesRoot = worktreesDir();
+    const scratchRoot = scratchDir();
+
+    const makeGuard = (runtime: BotSessionRuntime): Guard =>
+      createGuard({
+        ctx: ctx as unknown as Parameters<typeof createGuard>[0]["ctx"],
+        agents: config.agents,
+        logger,
+        allowedWriteRoots: [worktreesRoot, scratchRoot],
+        homeDir: homedir(),
+        ownsSession: (sessionID) => runtime.ownsSession(sessionID),
+      });
+
+    // Additional locations: only the guard is location-scoped, the daemon is already running.
+    const running = processState().daemon;
+    if (running) {
+      const guard = makeGuard(running.runtime);
+      await guard.register();
+      registerGuard(directory, guard);
+      logger.info("guard registered for an additional location", { directory, owner: running.owner });
+      return async () => {
+        await guard.dispose();
+        unregisterGuard(directory);
+        logger.info("guard released for this location", { directory });
+      };
+    }
+
     const dbPath = config.store.dbPath ?? defaultDbPath();
     const db = openDatabase(dbPath);
 
@@ -58,21 +101,35 @@ export default Plugin.define({
     // assistant text comes from `session.text.ended` (docs/research §C11).
     const collector = createTextCollector();
     const events = new AbortController();
+    // Assigned a few lines below; the subscription starts before it so no event is missed.
+    let guard: Guard | undefined;
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({ signal: events.signal })) {
           collector.handle(event as { type: string; data?: unknown });
+          // Permission asks can come from any location; the guard owning that directory answers.
+          const payload = event as { location?: { directory?: string } };
+          (guardFor(payload.location?.directory) ?? guard)?.handlePermissionAsked(event);
         }
       } catch (error) {
         if (!events.signal.aborted) logger.warn("event subscription ended", { error });
       }
     })();
 
-    const runtime = createSessionRuntime({ ctx: ctx as unknown as PluginSessionContext, collector, logger });
+    const runtime = createSessionRuntime({
+      ctx: context,
+      collector,
+      logger,
+      botAgents: config.agents,
+    });
     const github = createGitHubClient({ apiBase: config.github.apiBase, token, logger });
     const writes = createWriteQueue({ minIntervalMs: config.limits.writeMinIntervalMs, logger });
-    const worktreesRoot = worktreesDir();
-    const scratchRoot = scratchDir();
+
+    // The guardrail layer (design §8.2) is registered before anything can create a session, so the
+    // very first model request of a job already runs with the pruned tool set and the call gate.
+    guard = makeGuard(runtime);
+    await guard.register();
+    registerGuard(directory, guard);
 
     // Publishing is the only code that writes branches and pull requests; it gets the push path
     // from here so the workspace layer keeps owning "where do refs and worktrees live".
@@ -169,6 +226,7 @@ export default Plugin.define({
     const control = await registerControlPlane({ ctx, db, logger, receiver, loop, config, configPath, dbPath });
 
     logger.info("github-webhook ready", {
+      directory,
       configPath,
       dbPath,
       dryRun: config.dryRun,
@@ -176,16 +234,26 @@ export default Plugin.define({
       repos: Object.keys(config.repos),
       handlers: Object.keys(handlers),
       reconcile: config.reconcile,
+      guard: guard.stats(),
     });
 
-    return async () => {
+    const stop = async () => {
       events.abort();
+      await guard?.dispose();
+      unregisterGuard(directory);
       reconciler.stop();
       if (control) await control.dispose();
       await loop.stop();
       receiver.stop();
       db.close();
-      logger.info("github-webhook stopped");
+      logger.info("github-webhook stopped", { directory });
+    };
+    processState().daemon = { runtime, stop, owner: directory };
+
+    return async () => {
+      // Only the location that built the daemon tears it down; a secondary location never had one.
+      if (processState().daemon?.stop === stop) processState().daemon = undefined;
+      await stop();
     };
   },
 });

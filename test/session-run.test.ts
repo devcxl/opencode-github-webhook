@@ -73,6 +73,9 @@ function makeRuntime(): BotSessionRuntime {
     async cost() {
       return state.cost;
     },
+    ownsSession() {
+      return true;
+    },
     forget() {},
   };
 }
@@ -96,7 +99,6 @@ async function run(
     agent: "gh-review",
     directory: "/tmp/ghw-test-worktrees/job-1",
     metadata: {},
-    permissions: [],
     timeoutMs: 1000,
     prompt: "review this",
     retryPrompt: (errors) => `retry because ${errors.join("; ")}`,

@@ -84,6 +84,9 @@ function makeRuntime(): BotSessionRuntime {
     async cost() {
       return { usd: 0.001, tokens: 10 };
     },
+    ownsSession() {
+      return true;
+    },
     forget() {},
   };
 }

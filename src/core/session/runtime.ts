@@ -1,9 +1,3 @@
-export interface PermissionRule {
-  action: string;
-  resource: string;
-  effect: "allow" | "deny" | "ask";
-}
-
 export interface ModelRef {
   providerID: string;
   id: string;
@@ -15,7 +9,6 @@ export interface CreateSessionInput {
   agent: string;
   directory: string;
   metadata: Record<string, unknown>;
-  permissions?: PermissionRule[];
   model?: ModelRef;
 }
 
@@ -51,5 +44,10 @@ export interface BotSessionRuntime {
   /** Wait for an assistant answer newer than `since`; returns null when none arrives in time. */
   waitForAssistantText(sessionID: string, options?: WaitForTextOptions): Promise<string | null>;
   cost(sessionID: string): Promise<{ usd: number; tokens: number } | null>;
+  /**
+   * True when this session was created by this plugin (any job). The permission fallback uses it
+   * so a stuck bot session can be auto-rejected without ever touching the user's own sessions.
+   */
+  ownsSession(sessionID: string): boolean;
   forget(sessionID: string): void;
 }

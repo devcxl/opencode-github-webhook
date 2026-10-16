@@ -5,7 +5,6 @@ import type { IssueInfo } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
 import type { Logger } from "../log.ts";
 import { implementResult, type ImplementResult } from "../output/schema.ts";
-import { implementPermissions } from "../policy/permissions.ts";
 import { buildImplementPrompt, IMPLEMENT_RETRY_PROMPT } from "../prompt/implement.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
@@ -101,7 +100,6 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
             repo: job.repo,
             number: issue.number,
           },
-          permissions: implementPermissions(),
           ...(deps.model ? { model: deps.model } : {}),
           timeoutMs: deps.config.limits.implementTimeoutMs,
           prompt: buildImplementPrompt({

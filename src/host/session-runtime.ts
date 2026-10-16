@@ -1,4 +1,5 @@
 import type { Logger } from "../core/log.ts";
+import { agentPermissions, toolPolicyFor, type BotAgents } from "../core/policy/tools.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../core/session/runtime.ts";
 import type { TextCollector } from "../core/session/text-collector.ts";
 
@@ -33,10 +34,15 @@ export function createSessionRuntime(options: {
   ctx: PluginSessionContext;
   collector: TextCollector;
   logger: Logger;
+  /** Agent ids per role: session permissions are derived from the agent that will run (design §8.2). */
+  botAgents: BotAgents;
   pluginId?: string;
 }): BotSessionRuntime {
   const { ctx, collector, logger } = options;
   const pluginId = options.pluginId ?? "github-webhook";
+  /** Every session this plugin ever created. Kept (not just live ones) so a late permission ask
+   * from a finished session is still rejected instead of waiting forever. */
+  const botSessions = new Set<string>();
 
   async function isLocationActive(directory: string): Promise<boolean> {
     const payload = (await ctx.plugin.list({ location: { directory } })) as PluginListPayload;
@@ -46,15 +52,18 @@ export function createSessionRuntime(options: {
 
   return {
     async createSession(input: CreateSessionInput) {
+      // The guard policy travels with the agent id, not with each job: one table, one place.
+      const policy = toolPolicyFor(input.agent, options.botAgents);
       const info = (await ctx.session.create({
         title: input.title,
         agent: input.agent,
         ...(input.model ? { model: input.model } : {}),
         location: { directory: input.directory },
         metadata: input.metadata,
-        ...(input.permissions ? { permissions: input.permissions } : {}),
+        ...(policy ? { permissions: agentPermissions(policy) } : {}),
       })) as { id?: string };
       if (!info?.id) throw new Error("session.create returned no id");
+      botSessions.add(info.id);
       return { id: info.id };
     },
 
@@ -139,6 +148,10 @@ export function createSessionRuntime(options: {
         usd: Number(info.cost ?? 0),
         tokens: Number(info.tokens?.input ?? 0) + Number(info.tokens?.output ?? 0),
       };
+    },
+
+    ownsSession(sessionID) {
+      return botSessions.has(sessionID);
     },
 
     forget(sessionID) {

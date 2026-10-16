@@ -5,7 +5,6 @@ import { parseContract } from "../output/parse.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { budgetDay, budgetSummary, recordBudgetUsage } from "../store/budget.ts";
-import type { PermissionRule } from "../session/runtime.ts";
 
 export interface ContractSessionDeps {
   runtime: BotSessionRuntime;
@@ -70,7 +69,6 @@ export interface ContractSessionInput<T> {
   /** Directory the session works in: a scratch directory or an isolated git worktree. */
   directory: string;
   metadata: Record<string, unknown>;
-  permissions: PermissionRule[];
   model?: ModelRef;
   timeoutMs: number;
   prompt: string;
@@ -141,7 +139,6 @@ export async function runContractSession<T>(
     agent: input.agent,
     directory: input.directory,
     metadata: input.metadata,
-    permissions: input.permissions,
     model: input.model,
   });
   const sessionId = session.id;

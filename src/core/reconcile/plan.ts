@@ -36,8 +36,20 @@ export interface ReconcileSnapshot {
   availableKinds: string[];
 }
 
-export type ReconcileRequest =
-  | { kind: "review" | "ready"; repo: string; targetNumber: number; dedupeKey: string; priority: number; reason: string };
+export interface ReconcileRequest {
+  kind: "review" | "ready";
+  repo: string;
+  targetNumber: number;
+  dedupeKey: string;
+  priority: number;
+  reason: string;
+  /**
+   * Who authorised this work, when the kind needs it. A ready job is authorised by the label, and
+   * the handler re-checks that login's permission — without it the job is skipped as `no-actor`,
+   * which is what a reconcile cycle looks like when it cannot name the person behind the label.
+   */
+  actor?: string;
+}
 
 export interface SkippedTarget {
   target: string;
@@ -111,6 +123,7 @@ export function planReconciliation(input: { snapshot: ReconcileSnapshot; config:
           dedupeKey,
           priority: KIND_PRIORITY.ready ?? 30,
           reason: `ready-label-by:${issue.labelActor}`,
+          actor: issue.labelActor,
         });
       }
     }

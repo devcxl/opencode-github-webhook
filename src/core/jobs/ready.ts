@@ -12,7 +12,6 @@ import {
 } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
 import { workResult, type WorkResult } from "../output/schema.ts";
-import { readOnlyPermissions } from "../policy/permissions.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../router/route.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
@@ -229,7 +228,6 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
             repo: job.repo,
             number: issueNumber,
           },
-          permissions: readOnlyPermissions(),
           ...(deps.model ? { model: deps.model } : {}),
           timeoutMs: deps.config.limits.triageTimeoutMs,
           prompt: buildReplyPrompt({

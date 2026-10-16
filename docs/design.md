@@ -78,7 +78,11 @@
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**一个进程、一个入口、一个状态 owner。** job 逻辑（`core/`）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 的 4 个文件里（§3）。
+**一个进程、一个入口、一个状态 owner。** job 逻辑（`core/`）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 里（§3）。
+
+> 实测补充（M4）：opencode **按 location 各调一次 `setup`，且每个实例有独立的模块注册表**（模块级变量不共享）。
+> 因此"进程级资源"（监听器、worker loop、对账器、控制面）锚在 `globalThis`（`src/host/process-state.ts`），
+> 只有第一个 location 建宿主；**护栏钩子则每个 location 各自注册**（钩子只在注册它的 location 生效）。
 
 ### 2.1 取舍：为什么用插件宿主，以及什么时候该换成 daemon
 
@@ -335,12 +339,29 @@ route(label=ready) → 授权校验（§8.1）→ 若无 issue_state.intent 先�
 
 ### 8.2 能力（agent 能做什么）
 
-三层防御，逐层收窄：`opencode.json` 的 agent `permissions` → session 创建时再传一份 `permissions`（会话级规则最后匹配者胜，调研 §A7.1）→ 插件 `context` hook **工具白名单**（只允许上文列出的工具，其余 `delete event.tools[x]`，C9）。
+策略只有一张表：`src/core/policy/tools.ts`（纯函数，无 I/O）。它按**角色**（review / triage / implement）给出四件事——
+工具白名单、敏感路径模式、命令黑名单、以及由同一张表推导出的 session 权限规则（`agentPermissions`），
+所以"会话权限"和"调用拦截"不会各说各话。host 侧只有 `src/host/guard.ts` 一层薄适配，四个挂点：
 
-- 只读 agent 显式 deny：`read` 命中 `**/.env*`、`**/*.pem`、`**/*.key`、`**/id_rsa*`、`**/.aws/**`、`**/.ssh/**`、`**/.config/gh/**`、`**/.netrc`。
-- `tool.hook("execute.before")` 按 `agent` 拦截：敏感路径读；`bash` 里的 `env|printenv|gh auth token|cat ~/.config/gh/*|curl|wget|nc|ssh|scp|socat`（**提高门槛，不是沙箱**）。
-- 无人值守 ⇒ 策略上要求我们的 agent **不产生 `ask` 规则**（全部显式 allow/deny），并由 `permission.asked` 一律 `reject` 兜底。
+1. `agent.transform`：隐藏三个 agent + 写入权限与前缀。**实测提醒**：该回调在 agent 注册表组装时机上可能看不到我们的 agent
+   （真机日志会出现 `guard cannot harden an agent`），因此它只是加固，不是唯一防线；缺谁都会留在 `status.guard.missingAgents` 里可见。
+2. 会话 `context` hook（**模型请求前**，每请求求值）：按 agent 裁剪工具集（保留清单见下），并把"外部内容是不可信数据"作为 system 片段注入（幂等）。
+   真机量到的实际工具面（本版本）：`edit glob grep question read shell skill subagent webfetch websearch write execute`。
+   - review / triage 保留：`read grep glob`（+白名单里的 `list find`，本版本不存在）——剥掉 `write/edit/shell/webfetch/websearch/question/skill/subagent/execute`；
+   - implement 保留：`read grep glob edit write shell`——仍剥掉 `webfetch/websearch`（联网）、`question`（无人可答）、`execute`（代码模式）。
+   - 首个模型请求就生效（钩子在 setup 注册，早于任何会话；真机验证：三个 agent 各有一条 `guard measured the tool set` 日志）。
+3. `tool.hook("execute.before")`：按策略判定单次调用，命中即**抛错并记 warn**（`secret-path` / `secret-in-command` / `command:<模式>` / `outside-workspace`）——
+   敏感路径（`.env`/密钥/SSH/AWS/gh 配置/netrc，`.env.example` 等模板除外）、外联与凭据导出命令
+   （`curl wget nc socat telnet ssh scp rsync ftp /dev/tcp git push gh auth token printenv`）、以及写到工作树之外的写操作。
+   **提高门槛，不是沙箱**；`grep` 的 `pattern` 视作检索词不判定，命令按 token 判定（`cat .env` 也会被拦）。
+4. 权限兜底：`permission.hook("evaluate")` 对本插件会话把 `ask` 改判 `deny`（无人值守不挂起）、凭据资源一律 deny；
+   另有 `permission.asked` 事件兜底自动 `reject`（只对本插件会话，用户自己的会话不受影响）。
+
+- **每进程一个宿主**：opencode 按 location 调 `setup`，且每个实例有独立的模块注册表 ⇒ 进程级状态（宿主、护栏注册表）锚在 `globalThis`
+  （`src/host/process-state.ts`）。护栏本身**按 location 各自注册**（钩子在哪个 location 生效就在哪注册），控制面把各 location 的护栏统计聚合后报告。
 - **凭证纪律**：token 只在进程 env 与写回层被读取；不进 prompt、不进 session metadata/env、不写日志。
+- **回归防线**：注入语料在 `test/injection-corpus.test.ts`（危险动作被拦 + 任何 GitHub 写回里不出现 canary + 标签闭集），
+  白名单快照在 `test/policy-tools.test.ts`，钩子行为在 `test/guard.test.ts`。
 
 ### 8.3 数据（不可信内容）
 

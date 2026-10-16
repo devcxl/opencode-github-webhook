@@ -13,7 +13,6 @@ import type { JobHandler, JobOutcome } from "./types.ts";
 import type { Logger } from "../log.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
-import { readOnlyPermissions } from "../policy/permissions.ts";
 import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
 import { ContractSessionError, runContractSession } from "./session-run.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
@@ -179,7 +178,6 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
               number: prNumber,
               headSha: pr.headSha,
             },
-            permissions: readOnlyPermissions(),
             ...(deps.model ? { model: deps.model } : {}),
             timeoutMs: deps.config.limits.reviewTimeoutMs,
             prompt: buildReviewPrompt({

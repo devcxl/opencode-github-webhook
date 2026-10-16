@@ -5,6 +5,7 @@ import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
 import { budgetDay, budgetSummary } from "../core/store/budget.ts";
 import { countByStatus, countQueued, listJobs, requeueJob } from "../core/store/jobs.ts";
+import { guardLocations, guardSnapshot } from "./guard-registry.ts";
 import type { WorkerLoop } from "./loop.ts";
 import type { Receiver } from "./receiver.ts";
 
@@ -36,6 +37,18 @@ const statusOutput = z.object({
       createdAt: z.number(),
     }),
   ),
+  guard: z.object({
+    /** Locations whose hooks are registered (one guard per location, aggregated for the daemon). */
+    locations: z.array(z.string()),
+    hardened: z.array(z.string()),
+    missingAgents: z.array(z.string()),
+    blocked: z.number(),
+    blockedReasons: z.record(z.string(), z.number()),
+    rejectedAsks: z.number(),
+    /** What each agent is actually offered after pruning: the snapshot the whitelist is checked against. */
+    kept: z.record(z.string(), z.array(z.string())),
+    pruned: z.record(z.string(), z.array(z.string())),
+  }),
   budget: z.object({
     day: z.string(),
     runs: z.number(),
@@ -100,6 +113,7 @@ export async function registerControlPlane(options: {
           reason: job.reason,
           createdAt: job.createdAt,
         })),
+        guard: { locations: guardLocations(), ...guardSnapshot() },
         budget: budgetSummary(db, budgetDay(now())),
       }),
       pause: async () => {

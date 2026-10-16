@@ -1,7 +1,6 @@
 import type { Database } from "bun:sqlite";
 import type { Logger } from "../log.ts";
 import { triageResult, type TriageLabel } from "../output/schema.ts";
-import { readOnlyPermissions } from "../policy/permissions.ts";
 import { buildTriagePrompt, TRIAGE_RETRY_PROMPT } from "../prompt/triage.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
@@ -143,7 +142,6 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
       repo: facts.repo,
       number: facts.number,
     },
-    permissions: readOnlyPermissions(),
     ...(deps.model ? { model: deps.model } : {}),
     timeoutMs: deps.timeoutMs,
     prompt: buildTriagePrompt({

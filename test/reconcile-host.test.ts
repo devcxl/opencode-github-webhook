@@ -80,6 +80,28 @@ describe("reconciler", () => {
     db.close();
   });
 
+  test("a reconciled ready job carries the label author, so the handler can authorise it", async () => {
+    const { db, reconciler } = setup({ pulls: [], ready: [READY] });
+
+    await reconciler.runOnce();
+
+    const job = listJobs(db)[0]!;
+    expect(job.kind).toBe("ready");
+    expect(JSON.parse(job.payload)).toMatchObject({ source: "reconcile", sender: { login: "devcxl" } });
+    db.close();
+  });
+
+  test("an anonymous label author is not queued at all (nobody to authorise)", async () => {
+    const { db, reconciler } = setup({ pulls: [], ready: [{ ...READY, labelActor: null }] });
+
+    const reports = await reconciler.runOnce();
+
+    expect(reports[0]!.queued).toEqual([]);
+    expect(reports[0]!.skipped).toEqual([{ target: `${REPO}#11`, reason: "no-label-actor" }]);
+    expect(listJobs(db)).toHaveLength(0);
+    db.close();
+  });
+
   test("dry run prints the plan and queues nothing", async () => {
     const { db, reconciler } = setup({ config: makeConfig({ dryRun: true }) });
 
