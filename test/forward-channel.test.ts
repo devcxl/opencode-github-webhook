@@ -92,7 +92,13 @@ function frame(options: { body?: string; event?: string; deliveryId?: string; ho
   return { Header: header, Body: Buffer.from(body, "utf8").toString("base64") };
 }
 
-function setup(overrides: Record<string, unknown> = {}) {
+function setup(
+  overrides: Record<string, unknown> = {},
+  hooks: { id: number; config: { url: string } }[] | Error = [],
+  deleteFailures: number = 0,
+) {
+  const existingHooks = hooks;
+  const lines: { level: string; msg: string }[] = [];
   const db = openDatabase(tempDbPath());
   const config = validateConfig({
     dryRun: false,
@@ -120,11 +126,31 @@ function setup(overrides: Record<string, unknown> = {}) {
         server.steps.push({ kind: "patch" });
         return Response.json({ id: 42, active: true });
       }
+      if (method === "GET" && path.endsWith("/hooks")) {
+        if (existingHooks instanceof Error) return Response.json({ message: existingHooks.message }, { status: 500 });
+        return Response.json(existingHooks);
+      }
+      if (method === "DELETE" && path.includes("/hooks/")) {
+        const hookId = Number(path.split("/").pop());
+        server.steps.push({ kind: "delete", detail: String(hookId) });
+        if (deleteFailures > 0) {
+          deleteFailures -= 1;
+          return Response.json({ message: "cleanup refused" }, { status: 500 });
+        }
+        return new Response(null, { status: 204 });
+      }
       return Response.json({});
     },
   });
-  const channel = createForwardChannel({ config, db, logger, github, secret: SECRET, token: TOKEN });
-  return { db, config, channel, server, calls };
+  const channel = createForwardChannel({
+    config,
+    db,
+    logger: createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
+    github,
+    secret: SECRET,
+    token: TOKEN,
+  });
+  return { db, config, channel, server, calls, lines };
 }
 
 async function waitFor(predicate: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
@@ -145,9 +171,9 @@ describe("forward channel", () => {
     await waitFor(() => server.steps.some((step) => step.kind === "patch"), "the hook to be activated");
 
     // The hook is created inactive, subscribed to what we route, and carries our secret.
-    expect(calls[0]!.method).toBe("POST");
-    expect(calls[0]!.path).toBe(`/repos/${REPO}/hooks`);
-    expect(calls[0]!.body).toMatchObject({
+    const created = calls.find((call) => call.method === "POST" && call.path === `/repos/${REPO}/hooks`);
+    expect(created).toBeDefined();
+    expect(created!.body).toMatchObject({
       name: "cli",
       events: ["pull_request", "issues"],
       active: false,
@@ -234,6 +260,63 @@ describe("forward channel", () => {
     expect(calls.some((call) => call.path.endsWith("/hooks"))).toBe(true);
 
     await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("sweeps the dev webhooks an earlier run left behind, and deletes its own on stop", async () => {
+    const { db, channel, server, calls } = setup({}, [
+      { id: 7001, config: { url: "https://webhook-forwarder.github.com/hook" } },
+      { id: 7002, config: { url: "https://webhook-forwarder.github.com/hook" } },
+      // Someone's own webhook (a tunnel, a real hook): not ours to delete.
+      { id: 7003, config: { url: "https://example.test/webhook" } },
+    ]);
+
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    const deletions = server.steps.filter((step) => step.kind === "delete").map((step) => step.detail);
+    expect(deletions).toContain("7001");
+    expect(deletions).toContain("7002");
+    expect(deletions).not.toContain("7003");
+    expect(channel.status()[0]!.staleDeleted).toBe(2);
+    // Sweep first, then create: our fresh hook is never a sweep victim.
+    const kinds = server.steps.map((step) => step.kind);
+    expect(kinds.indexOf("delete")).toBeLessThan(kinds.indexOf("create"));
+
+    await channel.stop();
+    await waitFor(() => server.steps.filter((step) => step.kind === "delete").length === 3, "our hook to be deleted");
+    expect(server.steps.filter((step) => step.kind === "delete").map((step) => step.detail)).toContain("42");
+    expect(channel.status()[0]!.state).toBe("stopped");
+    expect(calls.some((call) => call.method === "GET" && call.path.endsWith("/hooks"))).toBe(true);
+    server.close();
+    db.close();
+  });
+
+  test("a sweep that cannot list hooks is logged and does not stop the channel", async () => {
+    const { db, channel, server, lines } = setup({}, new Error("list exploded"));
+
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    // The channel still came up (the criterion is "degrade, do not crash"), and the failure is loud.
+    expect(channel.status()[0]).toMatchObject({ state: "connected", hookId: 42, staleDeleted: 0 });
+    expect(lines.some((line) => line.level === "warn" && line.msg.includes("could not list hooks to sweep"))).toBe(true);
+
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("a cleanup that fails is only logged", async () => {
+    const { db, channel, server } = setup({}, [], 1);
+
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+    await channel.stop();
+
+    expect(server.steps.filter((step) => step.kind === "delete").map((step) => step.detail)).toContain("42");
+    expect(channel.status()[0]!.state).toBe("stopped");
     server.close();
     db.close();
   });

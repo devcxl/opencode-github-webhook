@@ -129,6 +129,57 @@ export function createForwardChannel(options: {
     });
   }
 
+  /**
+   * Delete the dev webhooks an earlier run (or a crashed one) left behind.
+   *
+   * GitHub's forwarder hooks never expire and the platform caps 20 hooks per event type, so leaving
+   * them around eventually breaks forwarding for everyone. We cannot reuse them either: the
+   * `ws_url` only comes from the create response, so a stale hook is always rebuilt.
+   *
+   * The operator accepted (ADR 0004) that this also removes hooks a human created with
+   * `gh webhook forward` — the rule stays simple and every deletion is logged with its id.
+   */
+  async function sweepStaleHooks(repo: string): Promise<void> {
+    const state = report(repo);
+    const { owner, name } = parseRepo(repo);
+    let hooks: HookRecord[];
+    try {
+      hooks = await github.request<HookRecord[]>("GET", `/repos/${owner}/${name}/hooks`);
+    } catch (error) {
+      state.lastError = "hook list failed";
+      logger.warn("forward channel could not list hooks to sweep; continuing", { repo, error });
+      return;
+    }
+    const forwarderHooks = (Array.isArray(hooks) ? hooks : []).filter((hook) =>
+      String(hook.config?.url ?? hook.url ?? "").startsWith(FORWARDER_URL_PREFIX),
+    );
+    for (const hook of forwarderHooks) {
+      const id = Number(hook.id);
+      if (!Number.isFinite(id)) continue;
+      try {
+        await github.request("DELETE", `/repos/${owner}/${name}/hooks/${id}`);
+        state.staleDeleted += 1;
+        logger.info("forward channel deleted a stale dev webhook", { repo, hookId: id, url: hook.config?.url });
+      } catch (error) {
+        logger.warn("forward channel could not delete a stale dev webhook; continuing", { repo, hookId: id, error });
+      }
+    }
+    if (forwarderHooks.length > 0) {
+      logger.info("forward channel swept stale dev webhooks", { repo, deleted: state.staleDeleted });
+    }
+  }
+
+  async function deleteHook(repo: string, hookId: number): Promise<void> {
+    const { owner, name } = parseRepo(repo);
+    try {
+      await github.request("DELETE", `/repos/${owner}/${name}/hooks/${hookId}`);
+      logger.info("forward channel deleted its dev webhook", { repo, hookId });
+    } catch (error) {
+      // Cleanup is best effort: the next start sweeps whatever is left.
+      logger.warn("forward channel could not delete its dev webhook", { repo, hookId, error });
+    }
+  }
+
   async function activateHook(repo: string, hookId: number): Promise<void> {
     const { owner, name } = parseRepo(repo);
     await github.request("PATCH", `/repos/${owner}/${name}/hooks/${hookId}`, { body: { active: true } });
@@ -184,6 +235,7 @@ export function createForwardChannel(options: {
     }
 
     try {
+      await sweepStaleHooks(repo);
       const hook = await createHook(repo);
       const hookId = Number(hook.id);
       const wsUrl = hook.ws_url;
@@ -250,6 +302,7 @@ export function createForwardChannel(options: {
         } catch (error) {
           logger.warn("forward channel could not close its socket", { repo, error });
         }
+        await deleteHook(repo, connection.hookId);
         report(repo).state = "stopped";
       }
     },
