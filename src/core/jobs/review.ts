@@ -12,11 +12,13 @@ import {
 import type { JobHandler, JobOutcome } from "./types.ts";
 import type { Logger } from "../log.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
-import { parseContract } from "../output/parse.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
 import { readOnlyPermissions } from "../policy/permissions.ts";
+import { publishBudgetNotice } from "./budget-notice.ts";
+import { ContractSessionError, runContractSession } from "./session-run.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
+import { spentToday } from "../store/budget.ts";
 import { appendJobEvent } from "../store/db.ts";
 import type { Job } from "../store/jobs.ts";
 import type { Workspace, WorkspaceRequest } from "../workspace/provision.ts";
@@ -111,6 +113,30 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       if (hasReviewMarker(reviews, marker)) return { status: "skipped", reason: "already-reviewed" };
     }
 
+    // Do not even fetch a checkout when the day's allowance is already gone.
+    const spentTodayUsd = spentToday(db, now());
+    if (spentTodayUsd >= deps.config.limits.dailyUsd) {
+      await publishBudgetNotice(
+        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        {
+          repo: job.repo,
+          number: prNumber,
+          jobId: job.id,
+          reason: "daily-cap",
+          kind: "review",
+          daily: {
+            usd: spentTodayUsd,
+            limitUsd: deps.config.limits.dailyUsd,
+            tokens: 0,
+            limitTokens: deps.config.limits.dailyTokens,
+            tripped: "usd" as const,
+          },
+        },
+      );
+      phase("budget-notice");
+      return { status: "expired", reason: "daily-cap" };
+    }
+
     const workspace = await deps.provision({
       repo: job.repo,
       prNumber,
@@ -133,82 +159,79 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
 
     let sessionId: string | undefined;
     try {
-      const session = await deps.runtime.createSession({
-        title: `Review PR #${prNumber} — ${job.repo}`,
-        agent: deps.config.agents.review,
-        directory: workspace.path,
-        metadata: {
-          source: "github-webhook",
-          jobId: job.id,
-          kind: "review",
-          repo: job.repo,
-          number: prNumber,
-          headSha: pr.headSha,
-        },
-        permissions: readOnlyPermissions(),
-        model: deps.model,
-      });
-      sessionId = session.id;
-      phase("session-created", session.id);
-
-      const active = await deps.runtime.ensureLocationActive(workspace.path);
-      if (!active) {
-        // Fail closed: never let the first model request run without the guard hooks in place.
-        return { status: "failed", reason: "guard-not-active", sessionId, worktree: workspace.path };
-      }
-      phase("guard-active");
-
-      await deps.runtime.prompt(
-        sessionId,
-        buildReviewPrompt({
-          repo: job.repo,
-          prNumber,
-          title: pr.title,
-          body: pr.body,
-          author: pr.authorLogin,
-          baseRef: pr.baseRef,
-          headRef: pr.headRef,
-          headSha: pr.headSha,
-          diffPath: ".ghw/pr.diff",
-          diffLines: workspace.diffLines,
-          truncated: workspace.truncated,
-          changedFiles: pr.changedFiles,
-          changedLines,
-          minSeverity: repoConfig.review.minSeverity,
-          commentable,
-        }),
-      );
-      phase("prompted");
-
-      const first = await deps.runtime.wait(sessionId, { timeoutMs: deps.config.limits.reviewTimeoutMs });
-      if (first === "timeout") {
-        await deps.runtime.interrupt(sessionId);
-        return { status: "expired", reason: "session-timeout", sessionId, worktree: workspace.path };
-      }
-      phase("idle");
-
-      let text = (await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "";
-      let parsed = parseContract(text, reviewResult);
-      if (!parsed.ok) {
-        logger.warn("review output did not match the contract; asking once more", { errors: parsed.errors });
-        const previous = deps.runtime.lastAssistantMessageId(sessionId);
-        await deps.runtime.prompt(sessionId, REVIEW_RETRY_PROMPT(parsed.errors));
-        const second = await deps.runtime.wait(sessionId, {
-          timeoutMs: Math.min(deps.config.limits.reviewTimeoutMs, 5 * 60 * 1000),
-        });
-        if (second === "timeout") {
-          await deps.runtime.interrupt(sessionId);
-          return { status: "expired", reason: "session-timeout-retry", sessionId, worktree: workspace.path };
+      // One shared session runner for every job: same activation gate, same text-wait semantics,
+      // same single corrective round, and the same spend ceilings (see session-run.ts).
+      let review: ReviewResult;
+      try {
+        const run = await runContractSession(
+          { runtime: deps.runtime, logger, now },
+          {
+            db,
+            jobId: job.id,
+            title: `Review PR #${prNumber} — ${job.repo}`,
+            agent: deps.config.agents.review,
+            directory: workspace.path,
+            metadata: {
+              source: "github-webhook",
+              jobId: job.id,
+              kind: "review",
+              repo: job.repo,
+              number: prNumber,
+              headSha: pr.headSha,
+            },
+            permissions: readOnlyPermissions(),
+            ...(deps.model ? { model: deps.model } : {}),
+            timeoutMs: deps.config.limits.reviewTimeoutMs,
+            prompt: buildReviewPrompt({
+              repo: job.repo,
+              prNumber,
+              title: pr.title,
+              body: pr.body,
+              author: pr.authorLogin,
+              baseRef: pr.baseRef,
+              headRef: pr.headRef,
+              headSha: pr.headSha,
+              diffPath: ".ghw/pr.diff",
+              diffLines: workspace.diffLines,
+              truncated: workspace.truncated,
+              changedFiles: pr.changedFiles,
+              changedLines,
+              minSeverity: repoConfig.review.minSeverity,
+              commentable,
+            }),
+            retryPrompt: REVIEW_RETRY_PROMPT,
+            schema: reviewResult,
+            budget: {
+              db,
+              kind: "review",
+              perJobUsd: deps.config.limits.perJobUsd,
+              dailyUsd: deps.config.limits.dailyUsd,
+              perJobTokens: deps.config.limits.perJobTokens,
+              dailyTokens: deps.config.limits.dailyTokens,
+            },
+          },
+        );
+        review = run.value;
+        sessionId = run.sessionId;
+      } catch (error) {
+        if (!(error instanceof ContractSessionError)) throw error;
+        if (error.reason === "budget" || error.reason === "daily-cap") {
+          await publishBudgetNotice(
+            { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+            {
+              repo: job.repo,
+              number: prNumber,
+              jobId: job.id,
+              reason: error.reason,
+              kind: "review",
+              ...(error.reason === "budget" ? { spend: error.spend } : { daily: error.spend }),
+            },
+          );
+          phase("budget-notice");
         }
-        text = (await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "";
-        parsed = parseContract(text, reviewResult);
-        if (!parsed.ok) {
-          logger.error("review output still invalid after one retry", { errors: parsed.errors });
-          return { status: "failed", reason: "invalid-output", sessionId, worktree: workspace.path };
-        }
+        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path };
       }
 
-      const review = parsed.value!;
       phase("parsed", `${review.comments.length} comments, verdict=${review.verdict}`);
 
       const aboveThreshold = review.comments.filter((comment) =>

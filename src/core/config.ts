@@ -111,6 +111,12 @@ const schema = z.object({
       triageTimeoutMs: z.number().int().positive().default(300_000),
       /** Bounded retries: a session that times out is retried once by default (design §9.3). */
       maxAttempts: z.number().int().min(1).max(5).default(2),
+      /**
+       * Token ceilings alongside the dollar ones: many providers (including this machine's) report
+       * no cost at all, which would leave the money guard permanently asleep.
+       */
+      perJobTokens: z.number().int().positive().default(2_000_000),
+      dailyTokens: z.number().int().positive().default(20_000_000),
       implementTimeoutMs: z.number().int().positive().default(1_800_000),
     })
     .prefault({}),

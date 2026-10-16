@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { validateConfig, type Config } from "../src/core/config.ts";
+import { budgetDay, recordBudgetUsage } from "../src/core/store/budget.ts";
 import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
 import { buildReplyComment, createReadyHandler } from "../src/core/jobs/ready.ts";
@@ -30,6 +31,8 @@ interface State {
   prompts: string[];
   permission: "admin" | "write" | "read" | "none" | 404;
   guardActive: boolean;
+  costUsd: number;
+  waitMs: number;
   removed: string[];
   provisioned: string[];
   lastMessageId: string | null;
@@ -45,6 +48,8 @@ function reset(options: {
   permission?: "admin" | "write" | "read" | "none" | 404;
   guardActive?: boolean;
   comments?: { id: number; body: string }[];
+  costUsd?: number;
+  waitMs?: number;
 }) {
   state = {
     calls: [],
@@ -53,6 +58,8 @@ function reset(options: {
     prompts: [],
     permission: options.permission ?? "admin",
     guardActive: options.guardActive ?? true,
+    costUsd: options.costUsd ?? 0.002,
+    waitMs: options.waitMs ?? 0,
     removed: [],
     provisioned: [],
     lastMessageId: null,
@@ -63,10 +70,10 @@ function reset(options: {
 }
 
 /** Real publishing by default: the dry-run case asks for it explicitly. */
-function makeConfig(overrides: Record<string, unknown> = {}): Config {
+function makeConfig(overrides: Record<string, unknown> = {}, limits: Record<string, unknown> = {}): Config {
   return validateConfig({
     dryRun: false,
-    limits: { triageTimeoutMs: 1000 },
+    limits: { triageTimeoutMs: 1000, ...limits },
     repos: { [REPO]: { baseBranch: "main", ...overrides } },
   });
 }
@@ -128,6 +135,8 @@ function makeRuntime(): BotSessionRuntime {
     },
     async wait(_sessionID, options: WaitOptions) {
       void options;
+      // A real session takes time; the budget poller needs a window to observe it.
+      if (state.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, state.waitMs));
       return "idle";
     },
     async interrupt() {},
@@ -139,7 +148,7 @@ function makeRuntime(): BotSessionRuntime {
       return state.texts.shift() ?? "";
     },
     async cost() {
-      return { usd: 0.002, tokens: 123 };
+      return { usd: state.costUsd, tokens: 123 };
     },
     forget() {},
   };
@@ -166,9 +175,17 @@ function classificationText(intent: string): string {
 
 async function runReady(
   config: Config,
-  options: { actor?: string; seedIntent?: string; payload?: Record<string, unknown> } = {},
+  options: {
+    actor?: string;
+    seedIntent?: string;
+    payload?: Record<string, unknown>;
+    seedSpendUsd?: number;
+  } = {},
 ): Promise<{ outcome: JobOutcome; db: ReturnType<typeof openDatabase> }> {
   const db = openDatabase(tempDbPath());
+  if (options.seedSpendUsd) {
+    recordBudgetUsage(db, { day: budgetDay(Date.now()), kind: "ready", tokens: 10, usd: options.seedSpendUsd });
+  }
   if (options.seedIntent) {
     upsertIssueState(db, { repo: REPO, number: ISSUE, intent: options.seedIntent, confidence: 0.9, bodyHash: HASH });
   }
@@ -313,6 +330,39 @@ describe("ready job: reply path", () => {
     await runReady(makeConfig({ baseBranch: undefined }), { seedIntent: "question" });
     expect(state.calls.some((call) => call.url.endsWith(`/repos/${REPO}`))).toBe(true);
     expect(state.provisioned[0]).toContain("@main");
+  });
+});
+
+describe("ready job: budget ceilings", () => {
+  test("stops a reply that costs more than one job may, and explains it on the issue", async () => {
+    reset({ text: replyText(), costUsd: 0.5, waitMs: 200 });
+    const { outcome, db } = await runReady(makeConfig({}, { perJobUsd: 0.01 }), { seedIntent: "question" });
+
+    expect(outcome).toMatchObject({ status: "expired", reason: "budget" });
+    const posts = state.calls.filter((call) => call.method === "POST");
+    expect(posts).toHaveLength(1); // the notice, and nothing else
+    expect(String(posts[0]!.body.body)).toContain("单任务上限");
+    expect(String(posts[0]!.body.body)).toContain("<!-- ghw:ready-1 -->");
+    const events = listJobEvents(db, "ready-1").map((event) => event.kind);
+    expect(events).toContain("budget-exceeded");
+    expect(events).toContain("budget-notice");
+    db.close();
+  });
+
+  test("refuses to start once today's spending reached the ceiling", async () => {
+    reset({ text: replyText() });
+    const { outcome, db } = await runReady(makeConfig({}, { dailyUsd: 5 }), {
+      seedIntent: "question",
+      seedSpendUsd: 5,
+    });
+
+    expect(outcome).toMatchObject({ status: "expired", reason: "daily-cap" });
+    expect(state.sessions).toHaveLength(0); // not even the classification session
+    expect(state.provisioned).toEqual([]);
+    const posts = state.calls.filter((call) => call.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0]!.body.body)).toContain("日上限");
+    db.close();
   });
 });
 

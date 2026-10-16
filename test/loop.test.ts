@@ -55,6 +55,30 @@ describe("worker loop: bounded retries", () => {
     db.close();
   });
 
+  test("does not retry a budget stop (it would breach again)", async () => {
+    const { db, loop } = setupHandler(() => ({ status: "expired", reason: "budget" }));
+    await loop.runOnce();
+    const job = db.query("select status, attempts, reason from jobs where id = 'job-1'").get() as {
+      status: string;
+      attempts: number;
+      reason: string;
+    };
+    expect(job).toMatchObject({ status: "expired", attempts: 1, reason: "budget" });
+    db.close();
+  });
+
+  test("does not retry a moved job that already used its attempts", async () => {
+    const { db, loop } = setupHandler(() => ({ status: "expired", reason: "session-timeout" }));
+    await loop.runOnce();
+    await loop.runOnce();
+    const job = db.query("select status, attempts from jobs where id = 'job-1'").get() as {
+      status: string;
+      attempts: number;
+    };
+    expect(job).toMatchObject({ status: "expired", attempts: 2 });
+    db.close();
+  });
+
   test("does not retry a failed job", async () => {
     const { db, loop } = setupHandler(() => ({ status: "failed", reason: "invalid-output" }));
     await loop.runOnce();

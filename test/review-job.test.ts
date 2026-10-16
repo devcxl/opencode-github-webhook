@@ -6,6 +6,7 @@ import { buildReviewBody, createReviewHandler, type ProvisionRequest } from "../
 import type { JobOutcome } from "../src/core/jobs/types.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
+import { budgetDay, recordBudgetUsage } from "../src/core/store/budget.ts";
 import { openDatabase, listJobEvents } from "../src/core/store/db.ts";
 import { getJob, handleDelivery } from "../src/core/store/jobs.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
@@ -19,10 +20,14 @@ const PATCH = ["@@ -10,7 +10,9 @@ export function handler() {", "  const a = 1;"
 
 const logger = createLogger({ level: "error", write: () => {} });
 
-function makeConfig(overrides: { dryRun?: boolean } = {}): Config {
+function makeConfig(overrides: { dryRun?: boolean; perJobUsd?: number; dailyUsd?: number } = {}): Config {
   return validateConfig({
     dryRun: overrides.dryRun ?? true,
-    limits: { reviewTimeoutMs: 1000 },
+    limits: {
+      reviewTimeoutMs: 1000,
+      ...(overrides.perJobUsd === undefined ? {} : { perJobUsd: overrides.perJobUsd }),
+      ...(overrides.dailyUsd === undefined ? {} : { dailyUsd: overrides.dailyUsd }),
+    },
     repos: { [REPO]: { review: { maxChangedFiles: 40, maxDiffLines: 5000, minSeverity: "minor" } } },
   });
 }
@@ -41,6 +46,9 @@ function makeFakes(options: {
   reviews?: unknown[];
   pr?: Record<string, unknown>;
   guardActive?: boolean;
+  costUsd?: number;
+  costTokens?: number;
+  waitMs?: number;
 }): Fakes {
   const fakes: Fakes = { githubCalls: [], prompts: [], created: [], waits: [], interrupts: [], workspacesRemoved: [] };
   queueTexts = Array.isArray(options.text) ? [...options.text] : [options.text];
@@ -51,6 +59,9 @@ function makeFakes(options: {
     reviews: options.reviews ?? [],
     pr: options.pr ?? {},
     guardActive: options.guardActive ?? true,
+    costUsd: options.costUsd ?? 0.0123,
+    costTokens: options.costTokens ?? 4567,
+    waitMs: options.waitMs ?? 0,
     fakes,
   };
   return fakes;
@@ -64,6 +75,9 @@ let fakesState: {
   reviews: unknown[];
   pr: Record<string, unknown>;
   guardActive: boolean;
+  costUsd: number;
+  costTokens: number;
+  waitMs: number;
   fakes: Fakes;
 };
 
@@ -110,6 +124,10 @@ function makeGithub() {
       if (method === "POST" && href.endsWith(`/pulls/7/reviews`)) {
         return Response.json({ id: 4242, html_url: "https://github.com/x/y/pull/7#pullrequestreview-4242" });
       }
+      if (method === "GET" && href.includes(`/issues/7/comments`)) return Response.json([]);
+      if (method === "POST" && href.includes(`/issues/7/comments`)) {
+        return Response.json({ id: 777, html_url: "https://github.com/x/y/issues/7#issuecomment-777" });
+      }
       throw new Error(`unexpected request ${method} ${href}`);
     },
   });
@@ -129,6 +147,8 @@ function makeRuntime(): BotSessionRuntime {
     },
     async wait(_sessionID, options) {
       fakesState.fakes.waits.push(options);
+      // A real session takes time; the budget poller needs a window to observe it.
+      if (fakesState.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, fakesState.waitMs));
       return "idle";
     },
     async interrupt(sessionID) {
@@ -142,14 +162,20 @@ function makeRuntime(): BotSessionRuntime {
       return fakesState.texts.shift() ?? "";
     },
     async cost() {
-      return { usd: 0.0123, tokens: 4567 };
+      return { usd: fakesState.costUsd, tokens: fakesState.costTokens };
     },
     forget() {},
   };
 }
 
 async function runJob(config: Config): Promise<{ outcome: JobOutcome; db: ReturnType<typeof openDatabase>; jobId: string }> {
-  const db = openDatabase(tempDbPath());
+  return await runJobWithDatabase(openDatabase(tempDbPath()), config);
+}
+
+async function runJobWithDatabase(
+  db: ReturnType<typeof openDatabase>,
+  config: Config,
+): Promise<{ outcome: JobOutcome; db: ReturnType<typeof openDatabase>; jobId: string }> {
   const jobId = "job-1";
   handleDelivery(db, {
     deliveryId: jobId,
@@ -327,6 +353,36 @@ describe("review job", () => {
     makeFakes({ text: VALID_TEXT, pr: { changed_files: 500 } });
     const { outcome, db } = await runJob(makeConfig());
     expect(outcome).toMatchObject({ status: "skipped", reason: "too-many-files:500" });
+    db.close();
+  });
+
+  test("stops a review that costs more than one job may, and explains it on the pull request", async () => {
+    const fakes = makeFakes({ text: VALID_TEXT, costUsd: 0.5, waitMs: 200 });
+    const { outcome, db } = await runJob(makeConfig({ dryRun: false, perJobUsd: 0.01 }));
+
+    expect(outcome).toMatchObject({ status: "expired", reason: "budget" });
+    expect(fakes.interrupts).toEqual(["ses_test_1"]);
+    const comments = fakes.githubCalls.filter((call) => call.method === "POST" && call.url.includes("/issues/7/comments"));
+    expect(comments).toHaveLength(1);
+    const notice = comments[0]!.body as { body?: string };
+    expect(String(notice.body)).toContain("单任务上限");
+    expect(String(notice.body)).toContain("<!-- ghw:job-1 -->");
+    expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("budget-notice");
+    db.close();
+  });
+
+  test("does not start a review once today's spend reached the daily ceiling", async () => {
+    const fakes = makeFakes({ text: VALID_TEXT });
+    const db = openDatabase(tempDbPath());
+    // Pretend an earlier job of today already spent the whole allowance.
+    recordBudgetUsage(db, { day: budgetDay(Date.now()), kind: "review", tokens: 10, usd: 5 });
+    const { outcome } = await runJobWithDatabase(db, makeConfig({ dryRun: false, dailyUsd: 5 }));
+
+    expect(outcome).toMatchObject({ status: "expired", reason: "daily-cap" });
+    expect(fakes.created).toHaveLength(0);
+    const comments = fakes.githubCalls.filter((call) => call.method === "POST" && call.url.includes("/issues/7/comments"));
+    expect(comments).toHaveLength(1);
+    expect(String((comments[0]!.body as { body?: string }).body)).toContain("日上限");
     db.close();
   });
 

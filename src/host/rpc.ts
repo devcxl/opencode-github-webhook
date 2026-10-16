@@ -3,6 +3,7 @@ import { Rpc } from "@opencode/plugin";
 import { z } from "zod";
 import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
+import { budgetDay, budgetSummary } from "../core/store/budget.ts";
 import { countByStatus, countQueued, listJobs, requeueJob } from "../core/store/jobs.ts";
 import type { WorkerLoop } from "./loop.ts";
 import type { Receiver } from "./receiver.ts";
@@ -35,7 +36,13 @@ const statusOutput = z.object({
       createdAt: z.number(),
     }),
   ),
-  budget: z.object({ day: z.string(), runs: z.number(), usd: z.number() }),
+  budget: z.object({
+    day: z.string(),
+    runs: z.number(),
+    tokens: z.number(),
+    usd: z.number(),
+    byKind: z.record(z.string(), z.object({ runs: z.number(), tokens: z.number(), usd: z.number() })),
+  }),
 });
 
 const pauseOutput = z.object({ paused: z.boolean() });
@@ -51,19 +58,6 @@ export const controlDefinition = Rpc.define({
   },
   events: {},
 });
-
-function today(now: number): string {
-  return new Date(now).toISOString().slice(0, 10);
-}
-
-function readBudget(db: Database, now: number): { day: string; runs: number; usd: number } {
-  const day = today(now);
-  const row = db.query("select coalesce(sum(runs), 0) as runs, coalesce(sum(usd), 0) as usd from budget where day = ?").get(day) as {
-    runs: number;
-    usd: number;
-  };
-  return { day, runs: row.runs, usd: row.usd };
-}
 
 /**
  * Control plane over ctx.rpc.register (design §10): reachable as POST /api/rpc/ghw/<method>
@@ -106,7 +100,7 @@ export async function registerControlPlane(options: {
           reason: job.reason,
           createdAt: job.createdAt,
         })),
-        budget: readBudget(db, now()),
+        budget: budgetSummary(db, budgetDay(now())),
       }),
       pause: async () => {
         loop.pause();

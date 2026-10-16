@@ -6,7 +6,7 @@ import { buildTriagePrompt, TRIAGE_RETRY_PROMPT } from "../prompt/triage.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { getIssueState, upsertIssueState } from "../store/issueState.ts";
-import { runContractSession } from "./session-run.ts";
+import { runContractSession, type BudgetLimits } from "./session-run.ts";
 
 /** Default lifetime of a stored classification before it is re-derived. */
 export const DEFAULT_REUSE_MS = 24 * 60 * 60 * 1000;
@@ -57,6 +57,8 @@ export interface ClassifyInput {
   minConfidence: number;
   /** Skip the model when a fresh classification for the same body hash is already stored. */
   reuse?: boolean;
+  /** Spend ceilings for the classification session (design §9.5). */
+  budget?: BudgetLimits;
   maxAgeMs?: number;
 }
 
@@ -158,6 +160,7 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
     }),
     retryPrompt: TRIAGE_RETRY_PROMPT,
     schema: triageResult,
+    ...(input.budget ? { budget: input.budget } : {}),
   });
 
   const { accepted, rejected } = selectLabels(

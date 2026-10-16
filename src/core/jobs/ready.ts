@@ -16,7 +16,9 @@ import { readOnlyPermissions } from "../policy/permissions.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../router/route.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
+import { spentToday } from "../store/budget.ts";
 import { appendJobEvent } from "../store/db.ts";
+import { publishBudgetNotice } from "./budget-notice.ts";
 import { ContractSessionError, runContractSession } from "./session-run.ts";
 import { classifyIssue } from "./classify.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
@@ -138,13 +140,35 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
           minConfidence: repoConfig.triage.minConfidence,
           // The intent may already be known from triage: do not pay for it twice.
           reuse: true,
+          budget: {
+            db,
+            kind: "ready",
+            perJobUsd: deps.config.limits.perJobUsd,
+            dailyUsd: deps.config.limits.dailyUsd,
+            perJobTokens: deps.config.limits.perJobTokens,
+            dailyTokens: deps.config.limits.dailyTokens,
+          },
         },
       );
     } catch (error) {
-      if (error instanceof ContractSessionError) {
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
+      if (!(error instanceof ContractSessionError)) throw error;
+      if (error.reason === "budget" || error.reason === "daily-cap") {
+        await publishBudgetNotice(
+          { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+          {
+            repo: job.repo,
+            number: issueNumber,
+            jobId: job.id,
+            reason: error.reason,
+            kind: "ready",
+            ...(error.reason === "budget"
+              ? { spend: error.spend }
+              : { daily: error.spend }),
+          },
+        );
+        phase("budget-notice");
       }
-      throw error;
+      return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
     }
     phase("intent", `${classification.intent} (${classification.confidence}, reused=${classification.reused})`);
 
@@ -156,12 +180,39 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       };
     }
 
+    // Do not even fetch a checkout when the day's allowance is already gone.
+    const spentTodayUsd = spentToday(db, now());
+    if (spentTodayUsd >= deps.config.limits.dailyUsd) {
+      await publishBudgetNotice(
+        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        {
+          repo: job.repo,
+          number: issueNumber,
+          jobId: job.id,
+          reason: "daily-cap",
+          kind: "ready",
+          daily: {
+            usd: spentTodayUsd,
+            limitUsd: deps.config.limits.dailyUsd,
+            tokens: 0,
+            limitTokens: deps.config.limits.dailyTokens,
+            tripped: "usd" as const,
+          },
+        },
+      );
+      phase("budget-notice");
+      return { status: "expired", reason: "daily-cap", worktree: undefined };
+    }
+
     const baseRef = repoConfig.baseBranch ?? (await getRepoDefaultBranch(deps.github, job.repo));
     const workspace = await deps.provisionBase({ repo: job.repo, baseRef, jobId: job.id });
     phase("workspace-ready", `${workspace.path} @ ${baseRef} (${workspace.baseSha.slice(0, 7)})`);
 
     try {
-      const { value: result, sessionId } = await runContractSession(
+      let result: WorkResult;
+      let sessionId: string;
+      try {
+        const run = await runContractSession(
         { runtime: deps.runtime, logger, now },
         {
           db,
@@ -190,8 +241,36 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
           }),
           retryPrompt: REPLY_RETRY_PROMPT,
           schema: workResult,
+          budget: {
+            db,
+            kind: "ready",
+            perJobUsd: deps.config.limits.perJobUsd,
+            dailyUsd: deps.config.limits.dailyUsd,
+            perJobTokens: deps.config.limits.perJobTokens,
+            dailyTokens: deps.config.limits.dailyTokens,
+          },
         },
-      );
+        );
+        result = run.value;
+        sessionId = run.sessionId;
+      } catch (error) {
+        if (!(error instanceof ContractSessionError)) throw error;
+        if (error.reason === "budget" || error.reason === "daily-cap") {
+          await publishBudgetNotice(
+            { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+            {
+              repo: job.repo,
+              number: issueNumber,
+              jobId: job.id,
+              reason: error.reason,
+              kind: "ready",
+              ...(error.reason === "budget" ? { spend: error.spend } : { daily: error.spend }),
+            },
+          );
+          phase("budget-notice");
+        }
+        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path };
+      }
       phase("answered", `outcome=${result.outcome}`);
 
       const marker = commentMarker(job.id);
