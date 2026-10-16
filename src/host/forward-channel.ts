@@ -53,7 +53,6 @@ export interface ForwardFrame {
   headers?: Record<string, string[]>;
   Body?: string;
   body?: string;
-  payload?: string;
 }
 
 function frameHeaders(frame: ForwardFrame): Record<string, string[]> | undefined {
@@ -61,7 +60,7 @@ function frameHeaders(frame: ForwardFrame): Record<string, string[]> | undefined
 }
 
 function frameBody(frame: ForwardFrame): string {
-  return frame.Body ?? frame.body ?? frame.payload ?? "";
+  return frame.Body ?? frame.body ?? "";
 }
 
 interface HookRecord {
@@ -71,9 +70,18 @@ interface HookRecord {
   config?: { url?: string };
 }
 
+function messageOf(error: unknown): string {
+  return String((error as Error)?.message ?? "");
+}
+
 /** GitHub answers 404 when the hook is already gone: deleting twice is not an error. */
 function isAlreadyGone(error: unknown): boolean {
-  return /\bfailed with 404\b/.test(String((error as Error)?.message ?? ""));
+  return /\bfailed with 404\b/.test(messageOf(error));
+}
+
+/** 403 is the forwarding preview declining: retrying cannot succeed. */
+function isForbidden(error: unknown): boolean {
+  return /\bfailed with 403\b/.test(messageOf(error));
 }
 
 function headersFromFrame(header: Record<string, string[]> | undefined): Headers {
@@ -118,6 +126,8 @@ export function createForwardChannel(options: {
   const live = new Map<string, { socket: WebSocket; hookId: number; deliver: DeliveryHandler }>();
   /** The hook we created per repository: a reconnect dials it again, it is not rebuilt. */
   const knownHooks = new Map<string, { hookId: number; wsUrl: string }>();
+  /** Repos whose hook is known to be active; a reconnect then only needs the stream back. */
+  const activated = new Set<string>();
   const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const disconnects = new Map<string, number>();
   let stopping = false;
@@ -190,47 +200,55 @@ export function createForwardChannel(options: {
     for (const hook of forwarderHooks) {
       const id = Number(hook.id);
       if (!Number.isFinite(id)) continue;
-      try {
-        await github.request("DELETE", `/repos/${owner}/${name}/hooks/${id}`);
-        state.staleDeleted += 1;
-        logger.info("forward channel deleted a stale dev webhook", { repo, hookId: id, url: hook.config?.url });
-      } catch (error) {
-        // A 404 means it is already gone — GitHub removes the dev webhook by itself when the socket
-        // that owned it closes cleanly (observed live). Deleting is idempotent, so this is not a
-        // failure; only a real error (permissions, network) deserves a warning.
-        if (isAlreadyGone(error)) {
-          state.staleDeleted += 1;
-          logger.info("forward channel found a stale dev webhook already gone", { repo, hookId: id });
-          continue;
-        }
-        logger.warn("forward channel could not delete a stale dev webhook; continuing", { repo, hookId: id, error });
-      }
+      const outcome = await deleteForwarderHook(repo, id);
+      if (outcome === "failed") continue; // logged; keep sweeping the rest
+      state.staleDeleted += 1;
+      logger.info("forward channel removed a stale dev webhook", { repo, hookId: id, outcome, url: hook.config?.url });
     }
     if (forwarderHooks.length > 0) {
       logger.info("forward channel swept stale dev webhooks", { repo, deleted: state.staleDeleted });
     }
   }
 
-  async function deleteHook(repo: string, hookId: number): Promise<void> {
+  /**
+   * Delete one dev webhook. Idempotent: closing the socket with code 1000 makes GitHub drop the
+   * hook by itself (live evidence), so a 404 means "already done", not "failed".
+   */
+  async function deleteForwarderHook(repo: string, hookId: number): Promise<"deleted" | "gone" | "failed"> {
     const { owner, name } = parseRepo(repo);
     try {
       await github.request("DELETE", `/repos/${owner}/${name}/hooks/${hookId}`);
-      logger.info("forward channel deleted its dev webhook", { repo, hookId });
+      return "deleted";
     } catch (error) {
-      if (isAlreadyGone(error)) {
-        // Closing the socket with code 1000 already made GitHub drop the hook (live evidence), so
-        // this is the normal path, not a problem.
-        logger.info("forward channel dev webhook was already gone", { repo, hookId });
-        return;
-      }
-      // Cleanup is best effort: the next start sweeps whatever is left.
-      logger.warn("forward channel could not delete its dev webhook", { repo, hookId, error });
+      if (isAlreadyGone(error)) return "gone";
+      logger.warn("forward channel could not delete a dev webhook", { repo, hookId, error });
+      return "failed";
     }
   }
 
   async function activateHook(repo: string, hookId: number): Promise<void> {
     const { owner, name } = parseRepo(repo);
     await github.request("PATCH", `/repos/${owner}/${name}/hooks/${hookId}`, { body: { active: true } });
+  }
+
+  /**
+   * GitHub shows this status code on the hook's delivery page: the receipt is the operator's view,
+   * outside the local logs, of whether we accepted the event.
+   */
+  function sendReceipt(repo: string, socket: WebSocket, result: { status: number; body: Record<string, unknown> }): void {
+    try {
+      socket.send(
+        JSON.stringify({
+          Status: result.status,
+          Header: { "Content-Type": ["application/json"] },
+          Body: Buffer.from(JSON.stringify(result.body), "utf8").toString("base64"),
+        }),
+      );
+    } catch (error) {
+      // The socket can be closing while a frame is still being handled; the delivery is already
+      // recorded locally, so a failed receipt must not break the channel.
+      logger.warn("forward channel could not write its receipt", { repo, status: result.status, error });
+    }
   }
 
   function handleFrame(repo: string, message: string | Uint8Array): void {
@@ -262,15 +280,7 @@ export function createForwardChannel(options: {
     state.lastEventAt = now();
     if (result.status >= 400) state.lastError = `${result.status} ${String(result.body.error ?? result.body.outcome)}`;
 
-    // GitHub shows this status code on the hook's delivery page: the receipt is the operator's
-    // outside-the-logs view of whether we accepted the event.
-    connection.socket.send(
-      JSON.stringify({
-        Status: result.status,
-        Header: { "Content-Type": ["application/json"] },
-        Body: Buffer.from(JSON.stringify(result.body), "utf8").toString("base64"),
-      }),
-    );
+    sendReceipt(repo, connection.socket, result);
     logger.debug("forward channel receipt", {
       repo,
       event: state.lastEvent,
@@ -352,13 +362,32 @@ export function createForwardChannel(options: {
       // Connect first, activate second: events delivered before the socket is up would be lost.
       void activateHook(repo, hookId)
         .then(() => {
+          activated.add(repo);
           state.state = "connected";
           state.lastError = null;
           logger.info("forward channel connected", { repo, hookId, events: config.forward.events });
         })
         .catch((error) => {
-          state.lastError = "activation failed";
+          state.lastError = messageOf(error);
+          if (isForbidden(error)) {
+            // A hook we may not activate is as good as unavailable: say so instead of sitting in
+            // "starting" forever while no event can ever arrive.
+            state.state = "unavailable";
+            logger.error("forward channel cannot activate its dev webhook", {
+              repo,
+              hookId,
+              error,
+              hint: "the token needs webhook write access (repo scope, or Webhooks: Read and write)",
+            });
+            try {
+              socket.close(1000, "unavailable");
+            } catch (closeError) {
+              logger.debug("forward channel could not close the socket", { repo, closeError });
+            }
+            return;
+          }
           logger.error("forward channel could not activate its hook", { repo, hookId, error });
+          scheduleReconnect(repo, null, "activation failed");
         });
     };
     socket.onmessage = (event) => handleFrame(repo, event.data as string | Uint8Array);
@@ -367,6 +396,11 @@ export function createForwardChannel(options: {
     };
     socket.onclose = (event) => {
       live.delete(repo);
+      if (state.state === "unavailable") {
+        // The hook is not ours to activate; keep saying so instead of reporting a clean stop.
+        logger.info("forward channel closed", { repo, hookId, code: event.code, state: "unavailable" });
+        return;
+      }
       if (stopping || event.code === 1000) {
         state.state = "stopped";
         logger.info("forward channel closed", { repo, hookId, code: event.code });
@@ -399,7 +433,8 @@ export function createForwardChannel(options: {
       reconnectTimers.delete(repo);
       const known = knownHooks.get(repo);
       if (stopping || !known) return;
-      dial(repo, known.hookId, known.wsUrl, false);
+      // A hook that never got activated still needs its activation after the redial.
+      dial(repo, known.hookId, known.wsUrl, !activated.has(repo));
     }, delay);
     reconnectTimers.set(repo, timer);
   }
@@ -431,7 +466,17 @@ export function createForwardChannel(options: {
         } catch (error) {
           logger.warn("forward channel could not close its socket", { repo, error });
         }
-        await deleteHook(repo, connection.hookId);
+        report(repo).state = "stopped";
+      }
+      // Every hook we know about gets deleted, not only the ones still connected: a hook created
+      // just before a disconnect (or while waiting out a backoff) would otherwise survive the stop.
+      for (const [repo, known] of [...knownHooks.entries()]) {
+        knownHooks.delete(repo);
+        activated.delete(repo);
+        const outcome = await deleteForwarderHook(repo, known.hookId);
+        if (outcome !== "failed") {
+          logger.info("forward channel released its dev webhook", { repo, hookId: known.hookId, outcome });
+        }
         report(repo).state = "stopped";
       }
     },

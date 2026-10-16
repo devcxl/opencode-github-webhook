@@ -43,7 +43,7 @@ const statusOutput = z.object({
     z.object({
       repo: z.string(),
       hookId: z.number().nullable(),
-      state: z.string(),
+      state: z.enum(["disabled", "starting", "connected", "degraded", "unavailable", "stopped"]),
       received: z.number(),
       lastEvent: z.string().nullable(),
       lastEventAt: z.number().nullable(),
@@ -99,7 +99,7 @@ export async function registerControlPlane(options: {
   config: Config;
   configPath: string;
   dbPath: string;
-  channel?: ForwardChannel;
+  channel: ForwardChannel;
   now?: () => number;
 }): Promise<{ dispose: () => Promise<void> } | null> {
   const { ctx, db, logger, receiver, loop, config, configPath, dbPath } = options;
@@ -128,7 +128,7 @@ export async function registerControlPlane(options: {
           reason: job.reason,
           createdAt: job.createdAt,
         })),
-        channel: options.channel?.status() ?? [],
+        channel: options.channel.status(),
         guard: { locations: guardLocations(), ...guardSnapshot() },
         budget: budgetSummary(db, budgetDay(now())),
       }),

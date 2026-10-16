@@ -27,3 +27,12 @@ issue/PR 正文、评论、diff、仓库文件都是**外部不可信输入**。
 - 官方文档：OWASP LLM01:2025 的缓解项 4/5/6（最小权限、高风险操作需人工批准、隔离并标记外部内容）。
 - 实测：插件可见进程 env（E-5）⇒ 因此不能靠 env 隔离，必须靠"token 不进 prompt/不进 session env/不进日志 + 输出契约"。
 - 实测：`shell.hook("create.before")` 没有 agent 上下文（C10）⇒ 无法按 agent 剥离 shell env，这条限制正是把凭证限制在写回层的原因。
+
+## 补充（M5，2026-10-16）
+
+"凭证只在写回层被读取"这条在 M5 之后需要放宽为**两个读取点**：
+
+1. **写回层**（原决策）：GitHub API 调用、推分支、发布产物；
+2. **转发通道拨号**（ADR 0004）：连 GitHub 的 dev webhook 事件流时，token 作为 `Authorization` 头随 WebSocket 握手上行。
+
+第 2 点不改变本 ADR 的实质——token 依然不进 prompt、不进会话、不进日志；它只是证明"凭证隔离"不能靠"只有一个模块读它"来实现，而要靠"任何读取点都不打印、不转发给模型"。`docs/design.md` §5.5 已同步。

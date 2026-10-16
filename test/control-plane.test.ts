@@ -16,7 +16,12 @@ import { tempDbPath } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });
 
-async function controlPlane(config: ReturnType<typeof validateConfig>, channel?: ForwardChannel) {
+/** A channel that never starts: the status of a plugin whose forward channel is switched off. */
+function idleChannel(): ForwardChannel {
+  return { start: () => {}, stop: async () => {}, status: () => [] };
+}
+
+async function controlPlane(config: ReturnType<typeof validateConfig>, channel: ForwardChannel = idleChannel()) {
   const db = openDatabase(tempDbPath());
   const receiver = createReceiver({
     config,
@@ -43,7 +48,7 @@ async function controlPlane(config: ReturnType<typeof validateConfig>, channel?:
     config,
     configPath: "/tmp/ghw-config.json",
     dbPath: "/tmp/ghw.db",
-    ...(channel ? { channel } : {}),
+    channel,
   });
   const status = async () => (await captured.status!({})) as Record<string, any>;
   return { db, receiver, control, status };

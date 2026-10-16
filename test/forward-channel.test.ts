@@ -102,6 +102,7 @@ function setup(
   deleteFailures: number = 0,
   hookStatus: number = 200,
   now: () => number = Date.now,
+  patchStatus: number = 200,
 ) {
   const existingHooks = hooks;
   const lines: { level: string; msg: string }[] = [];
@@ -131,6 +132,9 @@ function setup(
       }
       if (method === "PATCH" && path.endsWith("/hooks/42")) {
         server.steps.push({ kind: "patch" });
+        if (patchStatus !== 200) {
+          return Response.json({ message: "you do not have access to this feature" }, { status: patchStatus });
+        }
         return Response.json({ id: 42, active: true });
       }
       if (method === "GET" && path.endsWith("/hooks")) {
@@ -339,7 +343,7 @@ describe("forward channel", () => {
 
     server.drop();
     await waitFor(() => server.connections() === 2, "the channel to reconnect");
-    expect(channel.status()[0]!.state).toBe("connected");
+    await waitFor(() => channel.status()[0]!.state === "connected", "the reconnect to settle");
 
     server.send(frame({ deliveryId: "delivery-after-reconnect" }));
     await waitFor(() => listJobs(db).length === 1, "the delivery after the reconnect to become a job");
@@ -448,7 +452,39 @@ describe("forward channel", () => {
     expect(channel.status()[0]!.state).toBe("stopped");
     expect(channel.status()[0]!.staleDeleted).toBe(1);
     expect(lines.some((line) => line.level === "warn" && line.msg.includes("could not delete"))).toBe(false);
-    expect(lines.some((line) => line.msg.includes("already gone"))).toBe(true);
+    expect(lines.some((line) => line.msg.includes("released its dev webhook"))).toBe(true);
+    server.close();
+    db.close();
+  });
+
+  test("stopping while the channel is waiting out a reconnect still deletes the hook", async () => {
+    // The socket is already gone here, so the hook can only be removed if stop() works from what it
+    // knows about the hook rather than from the live connections.
+    const { db, channel, server } = setup();
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+    await waitFor(() => channel.status()[0]!.state === "connected", "the hook to be activated");
+
+    server.drop();
+    await channel.stop();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(server.steps.filter((step) => step.kind === "delete").map((step) => step.detail)).toContain("42");
+    expect(server.connections()).toBe(1); // the pending reconnect was cancelled, not honoured
+    expect(channel.status()[0]!.state).toBe("stopped");
+    server.close();
+    db.close();
+  });
+
+  test("a 403 while activating the hook is reported as unavailable, not as starting forever", async () => {
+    const { db, channel, server } = setup({}, [], 0, 200, () => Date.now(), 403);
+
+    channel.start();
+    await waitFor(() => channel.status()[0]!.state === "unavailable", "the channel to give up");
+
+    expect(channel.status()[0]!.lastError).toContain("403");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(server.connections()).toBe(1); // no reconnect loop
     server.close();
     db.close();
   });

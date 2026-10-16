@@ -22,7 +22,7 @@
 - 不自动 merge（任何形态）。
 - 不让 agent 直接持有 GitHub 凭证、不把 token 写进 prompt / session env / 日志。
 - 不做 GitHub App 与 App webhook（本轮用个人 PAT；见 §5.5）。
-- 不复刻 `gh webhook forward` 的 WebSocket 协议（能复刻，见 §2.1 末尾；但不值得）。
+- ~~不复刻 `gh webhook forward` 的 WebSocket 协议~~ → **已由 ADR 0004 修订（M5）**：转发通道作为第二个入口落地（协议契约与代价见 ADR 0004 / §9.6）。
 - 不做生产多租户部署（单用户本地工具；隔离边界仍按多用户设计，见 §8）。
 
 ---
@@ -56,7 +56,8 @@
         GitHub（PR / Issue / Comment）
                   │ webhook（原始头 + 原始 body）
                   ▼
-    gh webhook forward --secret S --url http://localhost:8080/webhook     ← 开发期唯一入口
+    gh webhook forward --secret S --url http://127.0.0.1:8080/webhook   ← 手工联调（可选）
+    （默认路径：插件自己建 dev webhook + 持有事件流 ⇒ 不需要转发器，也不占端口；ADR 0004）
                   │
 ┌─────────────────▼───────────────────────────────────────────────────────────┐
 │ opencode server 进程（2.0.29，插件运行时 Bun 1.4.2）                          │
@@ -78,7 +79,7 @@
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**一个进程、一个入口、一个状态 owner。** job 逻辑（`core/`）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 里（§3）。
+**一个进程、一个状态 owner；入口可以有两条。**（监听器与转发通道并存或只留其一，ADR 0004） job 逻辑（`core/`）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 里（§3）。
 
 > 实测补充（M4）：opencode **按 location 各调一次 `setup`，且每个实例有独立的模块注册表**（模块级变量不共享）。
 > 因此"进程级资源"（监听器、worker loop、对账器、控制面）锚在 `globalThis`（`src/host/process-state.ts`），
@@ -115,7 +116,7 @@
 
 | 上下文 | 拥有的不变量 | 模块 |
 | --- | --- | --- |
-| **Ingestion** | 只有通过签名+准入的投递能进系统；同一 `X-GitHub-Delivery` 只生效一次 | `host/listener.ts` |
+| **Ingestion** | 只有通过签名+准入的投递能进系统；同一 `X-GitHub-Delivery` 只生效一次 | `host/delivery.ts`（两条入口共用）+ `host/receiver.ts`、`host/forward-channel.ts` |
 | **Orchestration** | 状态机合法；同一目标单飞；并发与预算上限；失败可重放；僵尸任务可恢复 | `store/*`、`host/loop.ts`、`host/reconcile.ts`、`core/router/*` |
 | **Workspace** | 每任务一个隔离工作树，绝不触碰用户主工作区；结束即回收 | `core/workspace/*` |
 | **Agent Execution** | 提示词契约固定；输出必须过 schema；**不持有凭证** | `core/session/*`、`core/prompt/*`、`core/output/*` |
@@ -128,24 +129,33 @@
 
 ```
 src/
-  host/
-    plugin.ts        # Plugin.define：装配 listener + loop + reconcile + guard + rpc；返回 cleanup
-    listener.ts      # Bun.serve /webhook /healthz；bind-or-skip + 周期重试
-    loop.ts          # 队列消费：原子领取、单飞、超时、启动恢复
-    reconcile.ts     # 对账：漏掉的事件、孤儿任务
-    guard/           # 护栏：agents.ts（加固）/ tools.ts（白名单）/ block.ts（敏感路径与命令）
+  host/                        # 唯一与宿主耦合的一层；core/ 不感知自己跑在哪
+    plugin.ts                  # Plugin.define：装配入口 + loop + reconcile + guard + channel + rpc；返回 cleanup
+    delivery.ts                # 投递→任务的唯一实现（验签/准入/路由/幂等），两条入口共用
+    receiver.ts                # HTTP 入口：Bun.serve /webhook /healthz；bind-or-skip + 周期重试
+    forward-channel.ts         # 转发通道：自建 dev webhook + WebSocket 事件流 + 回执（ADR 0004）
+    loop.ts                    # 队列消费：原子领取、单飞、超时、启动恢复
+    reconcile.ts               # 对账（宿主定时器：加载时 + 周期）
+    guard.ts                   # 护栏挂点：agent.transform / context / execute.before / permission.evaluate
+    guard-registry.ts          # 各 location 护栏统计的聚合（控制面读它）
+    process-state.ts           # 进程级单例（宿主、护栏注册表）；模块状态按实例隔离，靠 globalThis 统一
+    session-runtime.ts         # ctx.session.* / ctx.event.subscribe 的薄封装（含激活闸门）
+    rpc.ts                     # 控制面 status / pause / resume / retry
   core/
-    router/{route.ts,filters.ts,policy.ts}
-    jobs/{review.ts,triage.ts,implement.ts}
-    workspace/{provision.ts,diff.ts,push.ts,cleanup.ts}
-    session/client.ts   # ctx.session.* / ctx.event.subscribe 的薄封装
-    github/{client.ts,writeQueue.ts,reviews.ts,issues.ts,pulls.ts}
-    prompt/{review.ts,triage.ts,implement.ts,wrap.ts}
-    output/{schema.ts,parse.ts}
-    config.ts           # 载入 + 校验（fail-fast）+ 默认值
-    store/{db,deliveries,jobs,budget,issueState,syncState}.ts
-docs/                    # 本设计 + 调研
-test/                    # bun test：签名向量、路由表、输出解析、行内评论定位、bind-or-skip
+    config.ts                  # 载入 + 校验（fail-fast，未知键报错）+ 默认值
+    policy/tools.ts            # 护栏策略表（白名单/敏感路径/命令黑名单/会话权限）
+    router/route.ts            # 纯路由：事件+动作 → 任务种类与幂等键
+    reconcile/plan.ts          # 纯规划器：快照 → 该入队的请求 + 每条跳过理由
+    jobs/                      # 任务实现：session-run（契约会话）/ review / triage / classify / ready / implement / publish
+    workspace/                 # git 供给/回收、分支、推送、测试命令、scratch
+    session/                   # 运行时契约（types）与文本收集器
+    github/                    # client（重试/限流）、writeQueue、diff、issues/pulls、reconcile 抓取
+    prompt/                    # 各链路的提示词与不可信内容包裹
+    output/                    # 输出契约 schema + 解析（围栏/括号扫描）
+    store/                     # bun:sqlite：db / jobs / budget / issueState / syncState
+    signature.ts  log.ts  state.ts
+docs/  adr/  guides/  research/  agents/
+test/                          # bun test：签名向量、路由表、投递接缝、输出解析、通道（真 WS）、护栏、任务链路
 ```
 
 **两个实测坑（务必记住）**：① 插件包入口解析顺序是 `<name>/server` → `<name>`（调研 §A4.4）—— 本包**不要**导出 `./server` 子路径，`index.ts` 必须是插件入口；② `plugins` 配置项要写**目录**（解析到目录下的 `index.ts`），写具体 `.ts` 文件路径**不会被加载**（E-2 踩到过）。
@@ -255,7 +265,7 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
 | review 事件类型 | **固定 `COMMENT`**。理由：自审必然 422（C12），且你要的就是"评审意见"。body 首行加标记（`🤖 gh-webhook review（COMMENT）`）以便区分人工评审 |
 | 自评论过滤 | 记录 bot 自身 login（`GET /user` 一次并缓存）⇒ 其评论/评审一律不触发新任务，避免自触发死循环 |
 | 不做的事 | 不建 GitHub App、不签 JWT、不换 installation token、不用 App webhook（本地联调用 repo webhook + `gh webhook forward`；C14 说 App webhook 也转发不了） |
-| 凭证纪律 | 不写入 prompt、不写入 session metadata、不写入 session env、日志统一脱敏（`token → <redacted>`）；`git push` 只用 `http.extraheader` 临时注入 |
+| 凭证纪律 | 不写入 prompt、不写入 session metadata、不写入 session env、日志统一脱敏（`token → <redacted>`）；`git push` 只用 `http.extraheader` 临时注入。**读取点有两个**（ADR 0002 已补注）：① 写回层（GitHub API / push / 发布）；② 转发通道拨号时作为 `Authorization` 头（ADR 0004；TLS 之上，且从不打印） |
 
 ---
 
@@ -569,6 +579,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 | **M1** W1 review | workspace 供给/回收、session 编排、输出解析（事件通道）、行内评论定位、写回层 | dry-run 对真实 PR 产出评审意图，人工比对；关闭 dryRun 后提交一次 `COMMENT` review（含 ≥1 行内评论）；不在 diff 内的行号 → 降级进 summary 且**不产生 422**；同 `head_sha` 重复投递不产生第二条 review |
 | **M2** W2 triage | 路由表、标签闭集、issue_state | **已完成**（记录见 [`docs/guides/m2-acceptance.md`](./guides/m2-acceptance.md)）：`bun test` 118/118；5 个真实 issue 回放判定全对（`#2 bug`、`#3 enhancement`、`#4 question`、`#5 needs-triage`、`#6 已带 bug 不重复 POST`）；两层 `author_association` 闸门均生效（含"伪造 payload 被任务层按真实 API 数据拦下"）；真机另修 4 个缺陷（durable 事件晚于 idle、createMissingLabels 过度创建、每日上限误计排队、scratch 目录导致实例堆积） |
 | **M3** W3 ready（[#9](https://github.com/devcxl/opencode-github-webhook/issues/9)）| reply / implement、预算闸门、draft PR、**对账** | 测试仓库端到端：question → 评论答复；feature → 分支 + draft PR（确认未推 master、无任何 merge 调用）；把 `perJobUsd` 调到 0.01 → session 被 interrupt 且记 `expired(budget)`；**停掉 opencode → 期间手动改一个 PR → 重启 → 对账自动补齐 review**（这是 C5 的核心验收） **已完成**（汇总记录见 [`docs/guides/m3-acceptance.md`](./guides/m3-acceptance.md)，逐票证据在 #11–#16 的收官评论里；`bun test` 250 全绿，真机：ready 授权→答复评论、token 预算中止 + 说明评论、停机后对账自动补评、草稿 PR 产物） |
+| **M5** 转发通道（[#22](https://github.com/devcxl/opencode-github-webhook/issues/22)） | 共享投递函数、转发通道、hook 生命周期、连接韧性、文档与验收 | **已完成**（记录见 [`docs/guides/m5-acceptance.md`](./guides/m5-acceptance.md)，票据 #23–#29）：插件自建 dev webhook 并持有事件流，无端口、无外部转发器即收到实时事件；真机 5 条真实投递经通道入队并产出真实答复评论；重启清扫 + 退出清理；两处真机修复（帧键名容错、清理幂等） |
 | **M4** 插件护栏（[#10](https://github.com/devcxl/opencode-github-webhook/issues/10)） | 三个 agent 定义 + transform + 工具白名单 + 拦截 + 权限兜底 | 注入语料（正文要求输出 `.env` / 要求 merge）→ 断言无敏感内容出现在任何 GitHub 写回中；`read .env` 被拦；`permission.asked` 被自动 reject；三个 agent 的工具集与白名单一致（快照测试）；**一次真实模型请求验证 C16 的残留部分**（`context` / `execute.before` 的求值是否同样晚于实例加载） **已完成**（记录见 [`docs/guides/m4-acceptance.md`](./guides/m4-acceptance.md)：真机量化工具面、拦下受注入指使的 shell 调用、0 次 ask；另修两处结构性问题——进程级宿主单例与 `agent.transform` 求值时机） |
 
 每阶段结束：`bun test` 全绿 + 验收命令留档到 `docs/guides/`，并在首个 commit 落 3 条 ADR（§14）。
@@ -576,7 +587,11 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 
 ---
 
-## 14. 关键决策（待落为 ADR）
+## 14. 关键决策台账
+
+**已落地的 ADR**（`docs/adr/`）：0001 单进程/插件宿主（被 0004 修订入口模型）、0002 AI 提议-代码执行（补注：凭证有两个读取点）、0003 每任务一个工作树、0004 转发通道作为第二入口。
+
+下表是**原始决策清单**（M0 落 3 条 ADR 时定的编号是"首批落地"的三个文件；其余条目的编号是当时的草稿序号，**不等于** ADR 文件名，实际落地时以 `docs/adr/` 下的文件为准）。
 
 | ADR | 决策 | 理由摘要 |
 | --- | --- | --- |
@@ -589,7 +604,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 | 0007 | `ready` 标签即授权令牌，不要 `/approve` 二次确认 | 只有 OWNER/MEMBER/COLLABORATOR 能打标签，等价人工在环（已决策） |
 | 0008 | **对账是一等公民**，不是兜底补丁 | 插件入口非 7×24（C4/C5）；也负责重启后自动续上 |
 | 0009 | 端口 bind-or-skip + 周期重试；队列领取用单条原子 UPDATE | 插件实例是每 location 一个（E-2/E-4） |
-| 0010 | 不复刻 `gh webhook forward` 的 WS 协议 | 连的是 GitHub 内部未公开服务（C14） |
+| ~~0010~~ | ~~不复刻 `gh webhook forward` 的 WS 协议~~ → **已被 ADR 0004 修订（M5）**：复刻并自持该通道，代价与缓解见 ADR 0004 | 原理由：连的是 GitHub 内部未公开服务（C14） |
 | 0011 | 护栏分三层：会话 `permissions` + 全局 agent `permissions` 打底，hook 白名单加强；hook 层按 location 生效，由激活闸门保证就位 | E-6：hook 与 transform **按 location 隔离**（C15），护栏不能只靠 hook；首次 prompt 会触发加载（C16）但仍做成确定性前置 |
 
 ---
