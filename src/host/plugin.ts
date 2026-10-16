@@ -21,6 +21,7 @@ import {
   removeWorkspace,
 } from "../core/workspace/provision.ts";
 import { createWorkerLoop } from "./loop.ts";
+import { createReconciler } from "./reconcile.ts";
 import { createReceiver } from "./receiver.ts";
 import { registerControlPlane } from "./rpc.ts";
 import { createSessionRuntime, type PluginSessionContext } from "./session-runtime.ts";
@@ -151,8 +152,19 @@ export default Plugin.define({
 
     const receiver = createReceiver({ config, db, logger, secret });
     const loop = createWorkerLoop({ config, db, logger, handlers });
+    // Reconcile owns "what did we miss": it runs at load and then on a timer, and it only queues
+    // work whose kind has a handler in this process.
+    const reconciler = createReconciler({
+      config,
+      db,
+      logger,
+      github,
+      availableKinds: Object.keys(handlers),
+      isPaused: () => loop.paused,
+    });
     receiver.start();
     loop.start();
+    reconciler.start();
 
     const control = await registerControlPlane({ ctx, db, logger, receiver, loop, config, configPath, dbPath });
 
@@ -163,10 +175,12 @@ export default Plugin.define({
       listener: receiver.port ?? "unbound",
       repos: Object.keys(config.repos),
       handlers: Object.keys(handlers),
+      reconcile: config.reconcile,
     });
 
     return async () => {
       events.abort();
+      reconciler.stop();
       if (control) await control.dispose();
       await loop.stop();
       receiver.stop();

@@ -93,6 +93,14 @@ export function listJobs(db: Database, options: { limit?: number; status?: JobSt
   return rows.map(toJob);
 }
 
+/** Dedupe keys of jobs that are queued, running or succeeded: "this work is already handled". */
+export function listLiveJobKeys(db: Database): string[] {
+  const rows = db
+    .query("select distinct dedupe_key from jobs where status in ('queued', 'running', 'succeeded')")
+    .all() as { dedupe_key: string }[];
+  return rows.map((row) => row.dedupe_key);
+}
+
 export function countQueued(db: Database): number {
   const row = db.query("select count(*) as n from jobs where status = 'queued'").get() as { n: number };
   return row.n;
