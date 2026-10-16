@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commentableLines, partitionCommentable } from "../src/core/github/diff.ts";
+import { commentableLines, formatLineRanges, partitionCommentable } from "../src/core/github/diff.ts";
 import { extractFencedBlocks, parseContract } from "../src/core/output/parse.ts";
 import { reviewResult, severityAtLeast } from "../src/core/output/schema.ts";
 
@@ -26,9 +26,21 @@ describe("inline comment locations", () => {
     expect([...commentableLines(patch)].sort((a, b) => a - b)).toEqual([1, 2, 21]);
   });
 
+  test("ignores the trailing newline of a patch (no phantom last line)", () => {
+    const patch = ["@@ -0,0 +1,2 @@", "+a", "+b", ""].join("\n");
+    expect([...commentableLines(patch)].sort((a, b) => a - b)).toEqual([1, 2]);
+  });
+
   test("returns an empty set for a missing patch (binary or truncated file)", () => {
     expect(commentableLines(null).size).toBe(0);
     expect(commentableLines(undefined).size).toBe(0);
+  });
+
+  test("formats line ranges compactly", () => {
+    expect(formatLineRanges(new Set([1, 2, 3, 7]))).toBe("1-3, 7");
+    expect(formatLineRanges(new Set())).toBe("");
+    expect(formatLineRanges(new Set([5]))).toBe("5");
+    expect(formatLineRanges(new Set([9, 8, 10]))).toBe("8-10");
   });
 
   test("partitions comments into located and dropped", () => {

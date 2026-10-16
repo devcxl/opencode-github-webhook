@@ -27,7 +27,10 @@ export function gitArgs(args: readonly string[], token?: string): string[] {
   const prefix = ["-c", "core.hooksPath=/dev/null"];
   if (!token) return [...prefix, ...args];
   // Token travels as a one-shot header: it stays out of the remote URL and out of .git/config.
-  return [...prefix, "-c", `http.extraheader=Authorization: Bearer ${token}`, ...args];
+  // GitHub's git endpoints reject `Authorization: Bearer <pat>` with "invalid credentials"; they
+  // accept Basic with the token as the password of the x-access-token user (verified by probe).
+  const basic = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
+  return [...prefix, "-c", `http.extraheader=Authorization: Basic ${basic}`, ...args];
 }
 
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {

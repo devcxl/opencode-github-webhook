@@ -15,6 +15,8 @@ export interface ReviewPromptInput {
   changedFiles: number;
   changedLines: number;
   minSeverity: string;
+  /** file path -> compact list of new-file line numbers that a comment may target */
+  commentable: { path: string; lines: string }[];
 }
 
 const CONTRACT = `{
@@ -50,10 +52,18 @@ export function buildReviewPrompt(input: ReviewPromptInput): string {
       text: `Title: ${input.title}\n\n${input.body || "(no description)"}`,
     }),
     "",
+    "## Line numbers (read carefully)",
+    "`line` is the line number in the **new version of the file** — the number an editor shows after the change is applied.",
+    "It is NOT the line number inside the diff file, and NOT the hunk position.",
+    "Only these lines accept a comment; anything else is dropped before publishing:",
+    ...(input.commentable.length > 0
+      ? input.commentable.map((entry) => `- \`${entry.path}\`: ${entry.lines}`)
+      : ["- (no commentable lines were reported for this change)"]),
+    "",
     "## What a good finding is",
     `- Report only what you can justify from the code in front of you (${input.changedFiles} files, ${input.changedLines} changed lines in this pull request).`,
     "- Prefer correctness, data loss, security, concurrency and error handling over style.",
-    "- Every comment must point at a line that is part of the diff: an added line, or an unchanged line shown inside a diff hunk. Comments on other lines are dropped.",
+    "- Every comment must use one of the line numbers listed above. Other numbers are dropped (a new file starts at 1).",
     `- Report at severity \`${input.minSeverity}\` or higher. Use \`nit\` only for real style problems.`,
     "- If the change is sound, say so: empty `comments` with verdict `ok` is a valid and useful answer.",
     "",

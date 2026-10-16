@@ -25,6 +25,7 @@ export function commentableLines(patch: string | null | undefined): Set<number> 
       continue;
     }
     if (!inHunk) continue;
+    if (raw === "") continue; // trailing newline artifact: not a real line
     if (raw.startsWith("\\")) continue; // "\ No newline at end of file"
     if (raw.startsWith("-")) continue; // removed line: only exists on the old side
 
@@ -32,6 +33,26 @@ export function commentableLines(patch: string | null | undefined): Set<number> 
     newLine += 1;
   }
   return lines;
+}
+
+/** Compact "1-3, 7, 9-12" rendering of a line set, used to tell the agent which lines are valid. */
+export function formatLineRanges(lines: ReadonlySet<number>): string {
+  const sorted = [...lines].sort((a, b) => a - b);
+  const parts: string[] = [];
+  let start: number | null = null;
+  let previous: number | null = null;
+
+  for (const line of sorted) {
+    if (start === null) {
+      start = line;
+    } else if (previous !== null && line !== previous + 1) {
+      parts.push(start === previous ? `${start}` : `${start}-${previous}`);
+      start = line;
+    }
+    previous = line;
+  }
+  if (start !== null && previous !== null) parts.push(start === previous ? `${start}` : `${start}-${previous}`);
+  return parts.join(", ");
 }
 
 export interface CommentLocation {

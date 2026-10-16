@@ -236,7 +236,7 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
 | 提交 review（含行内） | `POST /repos/{o}/{r}/pulls/{n}/reviews` `{commit_id, body, event:"COMMENT", comments:[{path, line, side:"RIGHT", body}]}` | body 含 `<!-- ghw:review:{head_sha} -->`；提交前 `GET /pulls/{n}/reviews` 查同标记 |
 | 加标签 | `POST /repos/{o}/{r}/issues/{n}/labels` `{labels:[...]}` | **附加式**；提交前与现有标签求差集；只允许配置声明的标签名 |
 | 发评论 | `POST /repos/{o}/{r}/issues/{n}/comments` `{body}` | body 含 `<!-- ghw:{job_id} -->`；提交前查标记 |
-| 推分支 | `git push`（token 经 `http.extraheader` 传入，**不入 remote URL、不进 `.git/config`、不进日志**） | 分支名由本插件生成，已存在则拒绝覆盖 |
+| 推分支 | `git push`（token 经 `http.extraheader` 传入，**不入 remote URL、不进 `.git/config`、不进日志**） | 分支名由本插件生成，已存在则拒绝覆盖。**格式必须是 `Authorization: Basic base64("x-access-token:<token>")`**——`Bearer` 会被 GitHub 的 git 端点拒绝（实测：`remote: invalid credentials`），而同一 token 调 REST 正常 |
 | 开草稿 PR | `POST /repos/{o}/{r}/pulls` `{title, head, base, body, draft:true}` | 提交前 `GET /pulls?head=o:branch&state=open` 查重 |
 
 **绝不出现**：`PUT /merge`、`POST /pulls/{n}/merge`、`gh pr merge`、auto-merge。
@@ -289,7 +289,8 @@ route → GET /pulls/{n}（base/head sha、draft、author、changed_files）→ 
      → dryRun ? 打印 : POST review(event=COMMENT) → 回收 worktree
 ```
 
-- review agent 工具集：**只有 `read` / `grep` / `glob`**（无 bash、无写、无 webfetch、无 task）。
+- review agent 工具集：**只有 `read` / `grep` / `glob`**（无 bash、无写、无 webfetch、无 task）；M4 前先靠会话 `permissions`（敏感路径 deny + 读写类工具 deny）兜底。
+- **行号契约**：`line` 指"新版本文件里的行号"，且会话前就把每个文件的可评论行号（`commentableLines(patch)` → `1-8` 这种区间）写进 prompt。首跑实测过：不写清时模型会拿 `pr.diff` 内部的行号，导致评论全部无法定位（详见 `docs/guides/m1-acceptance.md` §3.3）。
 - review 事件固定 `COMMENT`（§5.5）；body 首行注明由 bot 生成。
 
 ### W2 triage

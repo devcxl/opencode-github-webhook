@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { validateConfig, type Config } from "../src/core/config.ts";
 import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { createReviewHandler, type ProvisionRequest } from "../src/core/jobs/review.ts";
+import { buildReviewBody, createReviewHandler, type ProvisionRequest } from "../src/core/jobs/review.ts";
 import type { JobOutcome } from "../src/core/jobs/types.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
@@ -209,6 +209,28 @@ const VALID_TEXT = [
   "```",
 ].join("\n");
 
+describe("review body", () => {
+  const review = { summary: "s", verdict: "ok" as const, comments: [] };
+
+  test("shows tokens only when the provider reports no cost", () => {
+    const body = buildReviewBody({ review, dropped: [], sessionId: "ses_x", headSha: "sha", cost: { usd: 0, tokens: 42 } });
+    expect(body).toContain("42 tokens");
+    expect(body).not.toContain("$");
+    expect(body).toContain("<!-- ghw:review:sha -->");
+  });
+
+  test("lists degraded comments as quotes", () => {
+    const body = buildReviewBody({
+      review,
+      dropped: [{ path: "a.ts", line: 5, side: "RIGHT", severity: "major", body: "boom" }],
+      sessionId: "ses_x",
+      headSha: "sha",
+    });
+    expect(body).toContain("以下 1 条意见无法定位到 diff 行");
+    expect(body).toContain("`a.ts`:5 — **[major]** boom");
+  });
+});
+
 describe("review job", () => {
   test("dry run: builds the prompt, gates the guard, publishes nothing", async () => {
     const fakes = makeFakes({ text: VALID_TEXT });
@@ -221,6 +243,9 @@ describe("review job", () => {
     expect(prompt).toContain("<untrusted");
     expect(prompt).toContain("feat: add handler");
     expect(prompt).toContain('"severity": "nit | minor | major | blocking"');
+    // The prompt must state which new-file line numbers may be targeted.
+    expect(prompt).toContain("new version of the file");
+    expect(prompt).toContain("`app.ts`: 10-14");
 
     // The session is created in the worktree with the review agent and the secret-read denial rules.
     expect(fakes.created[0]).toMatchObject({ agent: "gh-review", directory: "/tmp/ghw-test-worktrees/job-1" });
@@ -250,6 +275,7 @@ describe("review job", () => {
     expect(body.comments).toHaveLength(1);
     expect(body.comments[0]).toMatchObject({ path: "app.ts", line: 11, side: "RIGHT" });
     expect(body.body).toContain("<!-- ghw:review:abc123 -->");
+    expect(body.body).toContain("成本 $0.0123（4567 tokens）");
     expect(body.body).toContain("无法定位到 diff 行");
     expect(body.body).toContain("这行不在 diff 内");
     expect(body.body).not.toContain("低于阈值");

@@ -2,12 +2,22 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLogger } from "../src/core/log.ts";
-import { runGitOrThrow } from "../src/core/workspace/git.ts";
+import { runGit, runGitOrThrow } from "../src/core/workspace/git.ts";
 import { provisionWorkspace, removeWorkspace } from "../src/core/workspace/provision.ts";
 import { tempDir } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });
 const cleanups: string[] = [];
+const projectRepo = new URL("..", import.meta.url).pathname;
+
+/**
+ * Regression guard: git calls used to run without an explicit cwd, which silently operated on the
+ * repository the test process happened to run in (and passed the assertions anyway). Assert that
+ * provisioning does not add or remove refs here.
+ */
+async function projectRefs(): Promise<string> {
+  return (await runGit(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: projectRepo })).stdout;
+}
 
 afterAll(async () => {
   for (const path of cleanups) await import("node:fs/promises").then((fs) => fs.rm(path, { recursive: true, force: true }));
@@ -46,20 +56,11 @@ async function makeFakeRemote(): Promise<{ remote: string; root: string; headSha
 }
 
 describe("workspace provisioning", () => {
-  /**
-   * Regression guard: a missing `cwd` made git operate on the repository the test process ran in.
-   * That silently passed the assertions above while polluting the project repository, so assert
-   * that this repository stays clean of our refs and worktrees.
-   */
-  test("never touches the repository the tests themselves run in", async () => {
-    const projectRepo = new URL("..", import.meta.url).pathname;
-    const refs = await runGitOrThrow(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: projectRepo });
-    expect(refs.stdout.trim()).toBe("");
-  });
 
   test("clones a cache, fetches the pull ref, checks out a worktree and writes the diff", async () => {
     const { remote, root, headSha } = await makeFakeRemote();
     const worktreesRoot = join(root, "worktrees");
+    const refsBefore = await projectRefs();
 
     const workspace = await provisionWorkspace({
       repo: "local/fake",
@@ -89,6 +90,11 @@ describe("workspace provisioning", () => {
     const checkedOut = await readFile(join(workspace.path, "new-file.ts"), "utf8");
     expect(checkedOut).toContain("added = true");
 
+    // The pull ref landed in the cache clone, and this repository was not touched.
+    const cacheRefs = await runGitOrThrow(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: workspace.sourceRepo });
+    expect(cacheRefs.stdout).toContain("refs/ghw/pull/1");
+    expect(await projectRefs()).toBe(refsBefore);
+
     await removeWorkspace(workspace, logger);
     const stillThere = await import("node:fs/promises").then((fs) =>
       fs
@@ -104,6 +110,7 @@ describe("workspace provisioning", () => {
     const local = join(root, "local-clone");
     await runGitOrThrow(["clone", remote, local], { cwd: root });
     await runGitOrThrow(["checkout", "main"], { cwd: local });
+    const refsBefore = await projectRefs();
 
     const workspace = await provisionWorkspace({
       repo: "local/fake",
@@ -126,6 +133,11 @@ describe("workspace provisioning", () => {
     expect(branch).toBe("main");
     const status = (await runGitOrThrow(["status", "--porcelain"], { cwd: local })).stdout.trim();
     expect(status).toBe("");
+
+    // The refs went into the configured local clone, not into this repository.
+    const localRefs = await runGitOrThrow(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: local });
+    expect(localRefs.stdout).toContain("refs/ghw/pull/1");
+    expect(await projectRefs()).toBe(refsBefore);
 
     await removeWorkspace(workspace, logger);
   });

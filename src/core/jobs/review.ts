@@ -8,11 +8,10 @@ import {
   listPullRequestFiles,
   listReviews,
   reviewMarker,
-  type PullFile,
 } from "../github/pulls.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 import type { Logger } from "../log.ts";
-import { partitionCommentable } from "../github/diff.ts";
+import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { parseContract } from "../output/parse.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
 import { reviewPermissions } from "../policy/permissions.ts";
@@ -61,7 +60,9 @@ export function buildReviewBody(input: {
 
   const footer: string[] = [];
   if (input.model) footer.push(`模型 ${input.model.providerID}/${input.model.id}`);
-  if (input.cost) footer.push(`成本 $${input.cost.usd.toFixed(4)}（${input.cost.tokens} tokens）`);
+  if (input.cost) {
+    footer.push(input.cost.usd > 0 ? `成本 $${input.cost.usd.toFixed(4)}（${input.cost.tokens} tokens）` : `${input.cost.tokens} tokens`);
+  }
   footer.push(`会话 ${input.sessionId}`);
   lines.push("", `_${footer.join(" · ")}_`, "", reviewMarker(input.headSha));
   return lines.join("\n");
@@ -121,6 +122,15 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
     });
     phase("workspace-ready", `${workspace.path} (diff ${workspace.diffLines} lines)`);
 
+    // Fetch the files before the session: the prompt must state the exact new-file line numbers a
+    // comment may target, otherwise the agent tends to count lines inside the diff file instead.
+    const files = await listPullRequestFiles(deps.github, job.repo, prNumber, repoConfig.review.maxChangedFiles + 10);
+    const patches = new Map<string, string | null>(files.map((file) => [file.filename, file.patch]));
+    const commentable = files
+      .slice(0, 30)
+      .map((file) => ({ path: file.filename, lines: formatLineRanges(commentableLines(file.patch)) }));
+    phase("files-fetched", `${files.length} files, commentable lines: ${commentable.map((entry) => `${entry.path}:${entry.lines}`).join(" ")}`);
+
     let sessionId: string | undefined;
     try {
       const session = await deps.runtime.createSession({
@@ -165,6 +175,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
           changedFiles: pr.changedFiles,
           changedLines,
           minSeverity: repoConfig.review.minSeverity,
+          commentable,
         }),
       );
       phase("prompted");
@@ -202,8 +213,6 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       const aboveThreshold = review.comments.filter((comment) =>
         severityAtLeast(comment.severity, repoConfig.review.minSeverity),
       );
-      const files = await listPullRequestFiles(deps.github, job.repo, prNumber, repoConfig.review.maxChangedFiles + 10);
-      const patches = new Map<string, string | null>(files.map((file: PullFile) => [file.filename, file.patch]));
       const { located, dropped } = partitionCommentable(aboveThreshold, patches);
 
       const cost = await deps.runtime.cost(sessionId).catch(() => null);
