@@ -3,6 +3,8 @@ import { Rpc } from "@opencode/plugin";
 import { z } from "zod";
 import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
+import type { GitHubClient } from "../core/github/client.ts";
+import { exportReviewMarkdown } from "../core/exports/export.ts";
 import { budgetDay, budgetSummary } from "../core/store/budget.ts";
 import { countByStatus, countQueued, listJobs, requeueJob } from "../core/store/jobs.ts";
 import type { WorkerLoop } from "./loop.ts";
@@ -47,6 +49,14 @@ const statusOutput = z.object({
 
 const pauseOutput = z.object({ paused: z.boolean() });
 const retryOutput = z.object({ jobId: z.string(), status: z.string().nullable() });
+const exportOutput = z.object({
+  /** Where the Markdown was written, or null when there was no review to export or the run was dry. */
+  path: z.string().nullable(),
+});
+const exportInput = z.object({
+  repo: z.string().min(1),
+  number: z.number().int().positive(),
+});
 
 export const controlDefinition = Rpc.define({
   id: "ghw",
@@ -55,6 +65,7 @@ export const controlDefinition = Rpc.define({
     pause: { input: empty, output: pauseOutput },
     resume: { input: empty, output: pauseOutput },
     retry: { input: z.object({ jobId: z.string().min(1) }), output: retryOutput },
+    export: { input: exportInput, output: exportOutput },
   },
   events: {},
 });
@@ -72,9 +83,11 @@ export async function registerControlPlane(options: {
   config: Config;
   configPath: string;
   dbPath: string;
+  github: GitHubClient;
+  exportsRoot: string;
   now?: () => number;
 }): Promise<{ dispose: () => Promise<void> } | null> {
-  const { ctx, db, logger, receiver, loop, config, configPath, dbPath } = options;
+  const { ctx, db, logger, receiver, loop, config, configPath, dbPath, github, exportsRoot } = options;
   const now = options.now ?? Date.now;
 
   try {
@@ -114,6 +127,15 @@ export async function registerControlPlane(options: {
         const job = requeueJob(db, input.jobId);
         if (!job) logger.warn("retry requested for a job that cannot be requeued", { jobId: input.jobId });
         return { jobId: input.jobId, status: job?.status ?? null };
+      },
+      export: async (input: { repo: string; number: number }) => {
+        const { path } = await exportReviewMarkdown({
+          github,
+          exportsRoot,
+          logger,
+          dryRun: config.dryRun,
+        }, input);
+        return { path };
       },
     }) as { dispose: () => Promise<void> };
 

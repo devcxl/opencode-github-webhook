@@ -9,9 +9,17 @@ function xdgDir(env: NodeJS.ProcessEnv, variable: string, fallbackSegments: stri
   return join(base, APP_DIR);
 }
 
-/** Durable state (queue database, worktrees). Design §4. */
+/**
+ * Durable state (queue database, worktrees). Design §4.
+ * The exports directory keeps the local Markdown copies of finished reviews (issue #3).
+ */
 export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
   return xdgDir(env, "XDG_STATE_HOME", [".local", "state"]);
+}
+
+/** Local Markdown exports of finished reviews, one file per reviewed pull request. */
+export function exportsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(stateDir(env), "exports");
 }
 
 export function defaultDbPath(env: NodeJS.ProcessEnv = process.env): string {

@@ -68,7 +68,7 @@
 │   ├── loop          队列消费（并发 1，按目标单飞）：领取 → 执行 → 收尾            │
 │   ├── reconcile     对账：补齐"入口不在线"期间漏掉的事件（C5）                   │
 │   ├── guard         护栏：agent 加固 / 工具白名单 / 敏感读拦截（C8–C10）         │
-│   └── rpc           控制面：status / pause / resume / retry / dry-run         │
+│   └── rpc           控制面：status / pause / resume / retry / export         │
 │                                                                             │
 │   store             bun:sqlite（state 目录）：deliveries/jobs/…（C2）          │
 │   core（宿主无关）    router / jobs / workspace(git worktree) / github(REST)     │
@@ -434,8 +434,8 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 ## 10. 可观测性与可回滚
 
 - **结构化日志**（JSON 单行）：`{ts, level, delivery_id, event, action, repo, target, job_id, kind, session_id, phase, outcome, error}`；token/secret 全局脱敏。
-- **RPC 控制面**（`ctx.rpc.register`，走 opencode 自己的鉴权，无需另开端口）：`status`（队列深度、运行中、最近失败、当日预算）、`pause` / `resume`、`retry(jobID)`。调用即 `POST /api/rpc/ghw/<method>`。
-  > 注：`dryRun` **不在**控制面里，它是配置文件的键，插件只在 `setup` 时读一次 ⇒ 改它必须重启 opencode。这条更正是机器人在 issue #4 上答复时发现的（文档原先列了 `dryRun(bool)`，实现里并没有）。
+- **RPC 控制面**（`ctx.rpc.register`，走 opencode 自己的鉴权，无需另开端口）：`status`（队列深度、运行中、最近失败、当日预算）、`pause` / `resume`、`retry(jobID)`、`export(repo, number)`（把最新一次评审导出为本地 Markdown 文件，issue #3）。调用即 `POST /api/rpc/ghw/<method>`。
+  > 注：`dryRun` **不是**控制面的一个方法（它仍会在 publish 路径被读取，如 `status` 输出所示），它是配置文件的键 ⇒ 改它必须重启 opencode。这条更正是机器人在 issue #4 上答复时发现的（文档原先列了 `dryRun(bool)`，实现里并没有）。
 - **`job_events`**：每任务的阶段时间线（`received → routed → workspace_ready → session_created → guard_active → prompted → waited → parsed → published → cleaned`），失败时一眼看出停在哪一步。
 - **`dryRun` 默认 true**：首次接入任何仓库时所有写动作只记日志；确认输出质量后再关闭 —— 这是"可回滚"的主要手段（改一个布尔值）。
 - **人工可介入**：会话在 opencode 里可见（`title` 人类可读、`metadata` 带 trace），TUI 里可直接 interrupt；RPC `pause` 可整体停摆。
@@ -513,7 +513,7 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
 | **agent 加固** | `ctx.agent.transform(editor)`：对三个 id 强制 `hidden`、`system` 前缀、`permissions`；`editor.get(id)` 不存在则**报错提示补配置**（不静默） | C8 |
 | **工具白名单** | `ctx.session.hook("context", e => { const keep = ALLOW[e.agent]; for (const t of Object.keys(e.tools)) if (!keep.has(t)) delete e.tools[t] })`；并 push 一段不可信内容声明 | C9 |
 | **注入与敏感读拦截** | `ctx.tool.hook("execute.before", e => …)`：按 `e.agent` 判策略，敏感路径/命令直接 `throw`（fail closed） | C9 |
-| **控制面** | `ctx.rpc.register`：status / pause / resume / retry / dryRun | 调研 §A5.3 |
+| **控制面** | `ctx.rpc.register`：status / pause / resume / retry / export | 调研 §A5.3 |
 
 **明确不用**：`ctx.rpc.register` 收 webhook（C1，拿不到原始 body/头）；`shell.hook` 剥离 env（C10）；在插件里复刻 gh-webhook 的 WS 协议（§2.1 末尾）。
 **与外部世界的耦合面**：三个 agent 的 id、配置里的 repo 白名单、以及**你的 TUI 至少 attach 过一次某个 location**（C4）。

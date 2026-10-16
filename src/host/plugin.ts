@@ -8,7 +8,7 @@ import { createTriageHandler } from "../core/jobs/triage.ts";
 import type { JobHandler } from "../core/jobs/types.ts";
 import { createLogger } from "../core/log.ts";
 import { createTextCollector } from "../core/session/text-collector.ts";
-import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../core/state.ts";
+import { defaultConfigPath, defaultDbPath, exportsDir, scratchDir, worktreesDir } from "../core/state.ts";
 import { openDatabase } from "../core/store/db.ts";
 import { prepareScratchDir, scratchPath } from "../core/workspace/scratch.ts";
 import { provisionBaseWorkspace, provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
@@ -108,7 +108,18 @@ export default Plugin.define({
     receiver.start();
     loop.start();
 
-    const control = await registerControlPlane({ ctx, db, logger, receiver, loop, config, configPath, dbPath });
+    const control = await registerControlPlane({
+      ctx,
+      db,
+      logger,
+      receiver,
+      loop,
+      config,
+      configPath,
+      dbPath,
+      github,
+      exportsRoot: exportsDir(),
+    });
 
     logger.info("github-webhook ready", {
       configPath,
