@@ -178,3 +178,47 @@ export async function listIssueComments(
     login: comment.user?.login ?? null,
   }));
 }
+
+export interface OpenPullRequest {
+  number: number;
+  htmlUrl: string;
+  draft: boolean;
+  headRef: string;
+}
+
+/** Does a pull request from this branch already exist? The gate against opening a second one. */
+export async function findOpenPullRequest(
+  client: GitHubClient,
+  input: { repo: string; head: string; base?: string },
+): Promise<OpenPullRequest | null> {
+  const { owner, name } = parseRepo(input.repo);
+  const query = new URLSearchParams({ state: "open", head: `${owner}:${input.head}` });
+  if (input.base) query.set("base", input.base);
+  const raw = await client.request<Record<string, any>[]>("GET", `/repos/${owner}/${name}/pulls?${query.toString()}`);
+  const first = raw[0];
+  if (!first) return null;
+  return {
+    number: Number(first.number),
+    htmlUrl: String(first.html_url ?? ""),
+    draft: first.draft === true,
+    headRef: String(first.head?.ref ?? ""),
+  };
+}
+
+/** Always a draft: the product is a proposal for a human to review, never a finished change. */
+export async function createDraftPullRequest(
+  client: GitHubClient,
+  input: { repo: string; title: string; head: string; base: string; body: string },
+): Promise<{ number: number; htmlUrl: string }> {
+  const { owner, name } = parseRepo(input.repo);
+  const raw = await client.request<Record<string, any>>("POST", `/repos/${owner}/${name}/pulls`, {
+    body: {
+      title: input.title,
+      head: input.head,
+      base: input.base,
+      body: input.body,
+      draft: true,
+    },
+  });
+  return { number: Number(raw.number), htmlUrl: String(raw.html_url ?? "") };
+}

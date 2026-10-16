@@ -4,7 +4,8 @@ import { validateConfig, type Config } from "../src/core/config.ts";
 import { budgetDay, recordBudgetUsage } from "../src/core/store/budget.ts";
 import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { buildReplyComment, createReadyHandler, type ReadyJobDeps } from "../src/core/jobs/ready.ts";
+import { createReadyHandler, type ReadyJobDeps } from "../src/core/jobs/ready.ts";
+import { buildReplyComment, type Publisher } from "../src/core/jobs/publish.ts";
 import type { JobHandler, JobOutcome } from "../src/core/jobs/types.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { WorkResult } from "../src/core/output/schema.ts";
@@ -38,6 +39,7 @@ interface State {
   waitMs: number;
   removed: string[];
   provisioned: string[];
+  published: string[];
   tests: string[];
   lastMessageId: string | null;
   counter: number;
@@ -66,6 +68,7 @@ function reset(options: {
     waitMs: options.waitMs ?? 0,
     removed: [],
     provisioned: [],
+    published: [],
     tests: [],
     lastMessageId: null,
     counter: 0,
@@ -81,6 +84,24 @@ function makeConfig(overrides: Record<string, unknown> = {}, limits: Record<stri
     limits: { triageTimeoutMs: 1000, ...limits },
     repos: { [REPO]: { baseBranch: "main", ...overrides } },
   });
+}
+
+/** Publishing is exercised in publish.test.ts; here we only need to see that it is asked to act. */
+function makePublisher(): Publisher {
+  return {
+    async acknowledge() {
+      state.published.push("ack");
+      return true;
+    },
+    async notice() {
+      state.published.push("notice");
+      return true;
+    },
+    async publish() {
+      state.published.push("publish");
+      return { outcome: "published", prNumber: 7, prUrl: "https://github.com/x/y/pull/7" };
+    },
+  };
 }
 
 function makeGithub() {
@@ -238,6 +259,7 @@ async function runReady(
       state.tests.push(`${command}@${cwd}`);
       return { command, exitCode: 0, durationMs: 5, outputTail: "ok", timedOut: false };
     },
+    publisher: makePublisher(),
     removeWorkspace: async (workspace) => {
       state.removed.push(workspace.path);
     },

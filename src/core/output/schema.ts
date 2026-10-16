@@ -61,6 +61,19 @@ export const workResult = z.object({
 
 export type WorkResult = z.infer<typeof workResult>;
 
+/**
+ * The implement path may not answer with `answered`: a session that produces code must say what it
+ * did with it. Passing this narrower schema also makes a wrong label self-heal — the answer fails
+ * validation, the single corrective round asks again, and the contract in the retry prompt no
+ * longer offers the wrong option (observed live: the agent committed a real change and reported
+ * `answered`, so the work was dropped).
+ */
+export const implementResult = workResult.extend({
+  outcome: z.enum(["implemented", "needs_info", "refused"]),
+});
+
+export type ImplementResult = z.infer<typeof implementResult>;
+
 const SEVERITY_ORDER: readonly string[] = ["nit", "minor", "major", "blocking"];
 
 export function severityAtLeast(severity: string, minimum: string): boolean {

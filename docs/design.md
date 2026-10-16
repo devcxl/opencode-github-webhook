@@ -420,6 +420,8 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - **临时 hook 不会自动回收**：`gh webhook forward` 退出后 hook 仍 `active`。GitHub 限制"每种事件类型最多 20 个 hook"，所以每次联调结束都要确认并删除：`gh api repos/{o}/{r}/hooks`（列）→ `gh api -X DELETE repos/{o}/{r}/hooks/{id}`。建议把这一条写进本地联调清单。
 - **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径会记 `request to an unknown path`。
 - **同一 repo 同时仅一人可转发**（官方限制）；`repo` scope 足够仓库级转发，`admin:org_hook` 只在 org 级需要。
+- **`--url` 请写 `http://127.0.0.1:8080/webhook`，不要写 `localhost`**：真机实测转发器把 `localhost` 解析成 IPv6 `::1`，而插件只监听 IPv4 回环 ⇒ `connection refused`，事件**静默丢失**（GitHub 不重投）。转发器日志里会留下 `dial tcp [::1]:8080: connect: connection refused`。
+- **本地残留的 `gh-bot/*` 分支会挡住发布**：分支存在但提交与远端分叉时，推送被拒（"绝不 force"的有意设计）。清理方式：`git branch -D gh-bot/issue-<n>`，或等人工处理分叉后再重跑。
 - 转发器**不带 `--url`** 时才把 payload 打到 stdout（`[LOG] received event "..."` 也只在这种模式下打印）；带 `--url` 时它是静默转发。
 
 ### 9.5 背压与预算
@@ -589,10 +591,10 @@ PW=$(jq -r .password ~/.local/state/opencode/service.json)
 curl -s -u opencode:$PW http://127.0.0.1:49374/api/plugin | jq -r '.data[].id' | grep github-webhook
 ss -ltn | grep 8080        # 期望：插件已监听 127.0.0.1:8080
 
-# 2) 开转发（务必带 secret，第一天就验证签名路径）
+# 2) 开转发（务必带 secret，第一天就验证签名路径；用 127.0.0.1 而不是 localhost —— 见 §9.6）
 gh webhook forward --repo devcxl/xxxxxxxx \
   --events push,pull_request,issues,issue_comment \
-  --url http://localhost:8080/webhook \
+  --url http://127.0.0.1:8080/webhook \
   --secret "$GHW_WEBHOOK_SECRET"
 
 # 3) 观察：不带 --url 时 payload 直接打到 stdout，最适合先看事件长什么样

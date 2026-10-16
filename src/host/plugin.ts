@@ -3,6 +3,7 @@ import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core
 import { createGitHubClient } from "../core/github/client.ts";
 import { createWriteQueue } from "../core/github/writeQueue.ts";
 import { createReviewHandler } from "../core/jobs/review.ts";
+import { createPublisher } from "../core/jobs/publish.ts";
 import { createReadyHandler } from "../core/jobs/ready.ts";
 import { createTriageHandler } from "../core/jobs/triage.ts";
 import type { JobHandler } from "../core/jobs/types.ts";
@@ -12,7 +13,13 @@ import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../c
 import { openDatabase } from "../core/store/db.ts";
 import { prepareScratchDir, scratchPath } from "../core/workspace/scratch.ts";
 import { runTestCommand, scrubbedEnvironment } from "../core/workspace/test-run.ts";
-import { provisionBaseWorkspace, provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
+import { pushBranch } from "../core/workspace/push.ts";
+import {
+  provisionBaseWorkspace,
+  provisionWorkspace,
+  remoteUrlFor,
+  removeWorkspace,
+} from "../core/workspace/provision.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReceiver } from "./receiver.ts";
 import { registerControlPlane } from "./rpc.ts";
@@ -66,6 +73,25 @@ export default Plugin.define({
     const worktreesRoot = worktreesDir();
     const scratchRoot = scratchDir();
 
+    // Publishing is the only code that writes branches and pull requests; it gets the push path
+    // from here so the workspace layer keeps owning "where do refs and worktrees live".
+    const publisher = createPublisher({
+      config,
+      github,
+      writes,
+      logger,
+      push: ({ repo, branch }) =>
+        pushBranch({
+          repo,
+          branch,
+          remoteUrl: remoteUrlFor({ repo, ...(config.repos[repo]?.remoteUrl ? { remoteUrl: config.repos[repo]!.remoteUrl! } : {}) }),
+          token,
+          worktreesRoot,
+          ...(config.repos[repo]?.localPath ? { localPath: config.repos[repo]!.localPath! } : {}),
+          logger,
+        }),
+    });
+
     const handlers: Record<string, JobHandler> = {
       review: createReviewHandler({
         config,
@@ -111,6 +137,7 @@ export default Plugin.define({
             logger,
           }),
         removeWorkspace: (workspace, cleanupLogger) => removeWorkspace(workspace, cleanupLogger),
+        publisher,
       }),
       triage: createTriageHandler({
         config,

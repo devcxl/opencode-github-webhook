@@ -58,8 +58,18 @@ function cacheRepoDir(worktreesRoot: string, repo: string): string {
   return join(dirname(worktreesRoot), "repos", `${owner}__${name}.git`);
 }
 
+/** Where a repository's refs and worktrees come from: the operator's clone, or our bare cache. */
+export function sourceRepoFor(input: { repo: string; worktreesRoot: string; localPath?: string }): string {
+  return input.localPath ?? cacheRepoDir(input.worktreesRoot, input.repo);
+}
+
 function defaultRemoteUrl(repo: string): string {
   return `https://github.com/${repo}.git`;
+}
+
+/** The git remote a repository is fetched from and pushed to (GitHub Enterprise / tests override it). */
+export function remoteUrlFor(input: { repo: string; remoteUrl?: string }): string {
+  return input.remoteUrl ?? defaultRemoteUrl(input.repo);
 }
 
 function workspacePathFor(worktreesRoot: string, repo: string, jobId: string): string {

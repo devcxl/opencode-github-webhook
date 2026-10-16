@@ -4,7 +4,7 @@ import type { GitHubClient } from "../github/client.ts";
 import type { IssueInfo } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
 import type { Logger } from "../log.ts";
-import { workResult, type WorkResult } from "../output/schema.ts";
+import { implementResult, type ImplementResult } from "../output/schema.ts";
 import { implementPermissions } from "../policy/permissions.ts";
 import { buildImplementPrompt, IMPLEMENT_RETRY_PROMPT } from "../prompt/implement.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
@@ -14,6 +14,7 @@ import { commitWorktreeChanges, inspectWorktree } from "../workspace/branch.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
 import { handleBudgetStop } from "./budget-notice.ts";
+import type { Publisher } from "./publish.ts";
 import { ContractSessionError, runContractSession } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
 
@@ -32,6 +33,8 @@ export interface ImplementDeps {
   removeWorkspace: (workspace: BaseWorkspace, logger: Logger) => Promise<void>;
   /** Runs the repository's configured test command; the host supplies the scrubbed environment. */
   runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
+  /** Everything this flow says to GitHub: acknowledgement, notice, draft pull request. */
+  publisher: Publisher;
   model?: ModelRef;
   now?: () => number;
 }
@@ -63,11 +66,24 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
   const repoConfig = deps.config.repos[job.repo];
   const branch = implementBranchName(issue.number);
 
+  // Say we started before doing anything expensive: the reporter sees progress, and a crash after
+  // this point is visible rather than silent.
+  if (repoConfig?.ready.implement.ackComment) {
+    const posted = await deps.publisher.acknowledge({
+      repo: job.repo,
+      number: issue.number,
+      jobId: job.id,
+      branch,
+      ...(deps.model ? { model: deps.model } : {}),
+    });
+    phase("ack", posted ? "posted" : "not posted");
+  }
+
   const workspace = await deps.provisionBase({ repo: job.repo, baseRef, jobId: job.id, createBranch: branch });
   phase("workspace-ready", `${workspace.path} on ${branch} @ ${workspace.baseSha.slice(0, 7)}`);
 
   try {
-    let result: WorkResult;
+    let result: ImplementResult;
     let sessionId: string;
     try {
       const run = await runContractSession(
@@ -99,7 +115,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
             ...(repoConfig?.testCommand ? { testCommand: repoConfig.testCommand } : {}),
           }),
           retryPrompt: IMPLEMENT_RETRY_PROMPT,
-          schema: workResult,
+          schema: implementResult,
           budget: {
             db,
             kind: "ready",
@@ -127,7 +143,12 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     if (result.outcome !== "implemented") {
       // Nothing to validate, nothing to publish: the blockers travel through the comment path (#16).
       const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha, logger });
-      phase("no-deliverable", `outcome=${result.outcome} commits=${state.commits.length}`);
+      phase(
+        "no-deliverable",
+        `outcome=${result.outcome} commits=${state.commits.length}${state.commits.length > 0 ? " (待发布的提交被丢弃，分支未推送)" : ""}`,
+      );
+      const posted = await deps.publisher.notice({ repo: job.repo, number: issue.number, jobId: job.id, result });
+      if (posted) phase("notice-posted", result.outcome);
       return { status: "succeeded", reason: result.outcome, sessionId, worktree: workspace.path, branch };
     }
 
@@ -184,8 +205,32 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
       };
     }
 
-    logger.info("implementation finished locally", summary);
-    return { status: "succeeded", reason: "implemented-local-only", sessionId, worktree: workspace.path, branch };
+    const cost = await deps.runtime.cost(sessionId).catch(() => null);
+    const published = await deps.publisher.publish({
+      jobId: job.id,
+      repo: job.repo,
+      issueNumber: issue.number,
+      issueTitle: issue.title,
+      branch,
+      baseRef,
+      summary: result.summary,
+      commits: state.commits.length,
+      changedFiles: state.changedFilesSummary,
+      ...(testCommand ? { testCommand } : {}),
+      tests,
+      sessionId,
+      ...(deps.model ? { model: deps.model } : {}),
+      cost,
+    });
+    logger.info("implementation finished", { ...summary, publish: published.outcome });
+    phase("published", `${published.outcome}${"prUrl" in published && published.prUrl ? ` ${published.prUrl}` : ""}`);
+    return {
+      status: "succeeded",
+      reason: published.outcome === "published" ? "published" : published.outcome,
+      sessionId,
+      worktree: workspace.path,
+      branch,
+    };
   } finally {
     await deps.removeWorkspace(workspace, logger).catch((error: unknown) => {
       logger.warn("workspace cleanup failed", { path: workspace.path, error });

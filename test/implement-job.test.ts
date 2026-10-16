@@ -5,6 +5,7 @@ import { validateConfig, type Config } from "../src/core/config.ts";
 import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
 import { implementBranchName, runImplement } from "../src/core/jobs/implement.ts";
+import type { Publisher, PublishResult } from "../src/core/jobs/publish.ts";
 import type { JobOutcome } from "../src/core/jobs/types.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { WorkResult } from "../src/core/output/schema.ts";
@@ -21,6 +22,9 @@ const ISSUE = 3;
 const logger = createLogger({ level: "error", write: () => {} });
 
 interface State {
+  scripted: boolean;
+  timeline: string[];
+  published: { kind: string; detail?: unknown }[];
   calls: { method: string; url: string }[];
   sessions: CreateSessionInput[];
   prompts: string[];
@@ -36,6 +40,9 @@ let state: State;
 
 function reset(options: { text: string | string[]; script?: (directory: string) => Promise<void>; exitCode?: number }) {
   state = {
+    scripted: false,
+    timeline: [],
+    published: [],
     calls: [],
     sessions: [],
     prompts: [],
@@ -48,10 +55,35 @@ function reset(options: { text: string | string[]; script?: (directory: string) 
   };
 }
 
+/** Records what the flow asked publishing to do; the real publisher is covered in publish.test.ts. */
+function makePublisher(): Publisher {
+  return {
+    async acknowledge(input) {
+      state.timeline.push("ack");
+      state.published.push({ kind: "ack", detail: { branch: input.branch, number: input.number } });
+      return true;
+    },
+    async notice(input) {
+      state.timeline.push("notice");
+      state.published.push({ kind: "notice", detail: { outcome: input.result.outcome } });
+      return true;
+    },
+    async publish(input): Promise<PublishResult> {
+      state.timeline.push("publish");
+      state.published.push({
+        kind: "publish",
+        detail: { branch: input.branch, commits: input.commits, tests: input.tests?.exitCode ?? null },
+      });
+      return { outcome: "published", prNumber: 9, prUrl: "https://github.com/x/y/pull/9" };
+    },
+  };
+}
+
 function makeRuntime(): BotSessionRuntime {
   return {
     async createSession(input) {
       state.sessions.push(input);
+      state.timeline.push("session");
       return { id: `ses_${state.sessions.length}` };
     },
     async ensureLocationActive() {
@@ -72,7 +104,11 @@ function makeRuntime(): BotSessionRuntime {
       state.lastMessageId = `msg_${++state.counter}`;
       // The "agent" acts on the working directory before it answers, like a real session would.
       const directory = state.sessions[state.sessions.length - 1]?.directory;
-      if (directory) await state.agentScript(directory);
+      // The agent acts once; a corrective round must not replay its work (an empty commit fails).
+      if (directory && !state.scripted) {
+        state.scripted = true;
+        await state.agentScript(directory);
+      }
       return state.texts.shift() ?? "";
     },
     async cost() {
@@ -186,6 +222,7 @@ async function runImplementJob(
         state.output = result.outputTail;
         return { ...result, exitCode: result.exitCode === 0 ? state.exitCode : result.exitCode };
       },
+      publisher: makePublisher(),
     },
     {
       job,
@@ -264,11 +301,68 @@ describe("implement: real worktree, real branch, real test command", () => {
     db.close();
   });
 
+  test("acknowledges before the session and publishes with the real numbers", async () => {
+    reset({ text: agentText(), script: writeAndCommit("src/fix.ts", "export const guard = true;\n") });
+    const fixture = await makeGitFixture();
+    const { outcome, db } = await runImplementJob(
+      makeConfig({ dryRun: false, testCommand: "test -f src/fix.ts" }),
+      fixture,
+    );
+
+    expect(outcome).toMatchObject({ status: "succeeded", reason: "published" });
+    // The reporter hears about it before any model work happens.
+    expect(state.timeline[0]).toBe("ack");
+    expect(state.timeline).toContain("session");
+    expect(state.timeline.indexOf("ack")).toBeLessThan(state.timeline.indexOf("session"));
+    // Publishing receives what it needs to write the pull request body.
+    const published = state.published.find((entry) => entry.kind === "publish")!.detail as {
+      branch: string;
+      commits: number;
+      tests: number | null;
+    };
+    expect(published).toMatchObject({ branch: "gh-bot/issue-3", commits: 1, tests: 0 });
+    expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("published");
+    db.close();
+  });
+
+  test("no acknowledgement when the switch is off", async () => {
+    reset({ text: agentText(), script: writeAndCommit("src/fix.ts", "export const guard = true;\n") });
+    const fixture = await makeGitFixture();
+    await runImplementJob(
+      validateConfig({
+        dryRun: false,
+        limits: { implementTimeoutMs: 1000 },
+        repos: { [REPO]: { baseBranch: "main", testCommand: "true", ready: { implement: { ackComment: false } } } },
+      }),
+      fixture,
+    );
+    expect(state.published.some((entry) => entry.kind === "ack")).toBe(false);
+  });
+
+  test("an answer that does not name an implementation outcome is corrected, not accepted", async () => {
+    // Observed live: the agent committed a real change and still reported `answered` (a reply-path
+    // outcome), so the work was silently dropped. The implement contract no longer offers it.
+    reset({
+      text: [agentText({ outcome: "answered" as never }), agentText()],
+      script: writeAndCommit("src/fix.ts", "export const guard = true;\n"),
+    });
+    const fixture = await makeGitFixture();
+    const { outcome, db } = await runImplementJob(makeConfig({ dryRun: false, testCommand: "true" }), fixture);
+
+    expect(outcome).toMatchObject({ branch: "gh-bot/issue-3", reason: "published" });
+    expect(state.prompts).toHaveLength(2); // one corrective round
+    expect(state.prompts[1]).toContain("did not contain a JSON block");
+    const published = state.published.find((entry) => entry.kind === "publish");
+    expect(published).toBeDefined();
+    db.close();
+  });
+
   test("an unchanged branch is not a deliverable", async () => {
     reset({ text: agentText() }); // the agent says implemented but commits nothing
     const fixture = await makeGitFixture();
     const { outcome } = await runImplementJob(makeConfig({ dryRun: false, testCommand: "true" }), fixture);
     expect(outcome).toMatchObject({ status: "failed", reason: "no-commits" });
+    expect(state.published.some((entry) => entry.kind === "publish")).toBe(false);
   });
 
   test("work the agent forgot to commit is rescued, not thrown away", async () => {
@@ -296,6 +390,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     const { outcome, db } = await runImplementJob(makeConfig({ dryRun: false, testCommand: "echo should-not-run" }), fixture);
 
     expect(outcome).toMatchObject({ status: "succeeded", reason: "needs_info" });
+    expect(state.published.map((entry) => entry.kind)).toEqual(["ack", "notice"]);
     const details = listJobEvents(db, "job-1")
       .map((event) => `${event.kind} ${event.detail ?? ""}`)
       .join("\n");

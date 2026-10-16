@@ -1,5 +1,11 @@
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
-import { WORK_CONTRACT } from "./reply.ts";
+const IMPLEMENT_CONTRACT = `{
+  "outcome": "implemented | needs_info | refused",
+  "branch": "string or null: the branch you committed on, when outcome is implemented",
+  "summary": "one short paragraph: what you changed or why you stopped",
+  "answer": null,
+  "blockers": ["what is missing, when outcome is needs_info"]
+}`;
 
 export interface ImplementPromptInput {
   repo: string;
@@ -46,7 +52,7 @@ export function buildImplementPrompt(input: ImplementPromptInput): string {
     "Your **final message must contain the fenced json block and nothing else**: do not narrate your work, do not summarise in prose.",
     "Answer with exactly one fenced json block, matching this shape:",
     "```json",
-    WORK_CONTRACT,
+    IMPLEMENT_CONTRACT,
     "```",
   ].join("\n");
 }
@@ -57,6 +63,6 @@ export const IMPLEMENT_RETRY_PROMPT = (errors: string[]): string =>
     `Problems: ${errors.slice(0, 3).join("; ")}`,
     "Reply with exactly one fenced json block and nothing else.",
     "```json",
-    WORK_CONTRACT,
+    IMPLEMENT_CONTRACT,
     "```",
   ].join("\n");

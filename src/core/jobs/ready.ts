@@ -25,6 +25,7 @@ import type { JobHandler, JobOutcome } from "./types.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
 import { runImplement } from "./implement.ts";
+import { buildReplyComment, type Publisher } from "./publish.ts";
 
 /** Stable per-repository directory for text-only sessions (see core/workspace/scratch.ts). */
 export type ScratchDirProvider = (input: { repo: string }) => Promise<string>;
@@ -47,30 +48,10 @@ export interface ReadyJobDeps {
   }) => Promise<BaseWorkspace>;
   /** Runs the repository's configured test command (the host supplies the scrubbed environment). */
   runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
+  publisher: Publisher;
   removeWorkspace: (workspace: BaseWorkspace, logger: import("../log.ts").Logger) => Promise<void>;
   model?: ModelRef;
   now?: () => number;
-}
-
-/** The reply to post, depending on what the agent decided. Never creates anything but a comment. */
-export function buildReplyComment(result: WorkResult): string {
-  const header =
-    result.outcome === "answered"
-      ? "🤖 自动答复（未经人工审阅）"
-      : result.outcome === "needs_info"
-        ? "🤖 这个问题还需要补充信息"
-        : "🤖 未处理";
-
-  const body: string[] = [header, ""];
-  if (result.outcome === "answered") {
-    body.push(result.answer ?? result.summary);
-  } else if (result.outcome === "needs_info") {
-    body.push(result.summary, "");
-    body.push(...result.blockers.map((blocker) => `- ${blocker}`));
-  } else {
-    body.push(result.summary);
-  }
-  return body.join("\n");
 }
 
 /**
@@ -218,6 +199,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
             }),
           removeWorkspace: deps.removeWorkspace,
           runTests: deps.runTests,
+          publisher: deps.publisher,
           ...(deps.model ? { model: deps.model } : {}),
           now,
         },

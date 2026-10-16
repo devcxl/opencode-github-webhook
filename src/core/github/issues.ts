@@ -88,8 +88,13 @@ export async function addIssueLabels(
   return raw.map((label) => String(label.name));
 }
 
-export function commentMarker(jobId: string): string {
-  return `<!-- ghw:${jobId} -->`;
+/**
+ * A machine-readable marker that makes our own comments recognisable. `kind` separates several
+ * comments belonging to the same job (an acknowledgement and a later outcome notice), because one
+ * shared marker would make the second comment look like a duplicate of the first (observed live).
+ */
+export function commentMarker(jobId: string, kind?: string): string {
+  return kind ? `<!-- ghw:${jobId}:${kind} -->` : `<!-- ghw:${jobId} -->`;
 }
 
 export interface IssueComment {
