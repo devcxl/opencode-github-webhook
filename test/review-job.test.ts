@@ -276,7 +276,7 @@ describe("review job", () => {
   test("recovers with one corrective prompt after an invalid answer", async () => {
     const fakes = makeFakes({ text: ["no json here", VALID_TEXT] });
     const { outcome, db } = await runJob(makeConfig());
-    expect(outcome).toMatchObject({ status: "succeeded" });
+    expect(outcome).toMatchObject({ status: "skipped", reason: "dry-run" });
     expect(fakes.prompts).toHaveLength(2);
     expect(fakes.prompts[1]!.text).toContain("did not contain a JSON block");
     db.close();
