@@ -1,24 +1,35 @@
 import { describe, expect, test } from "bun:test";
-import { createLogger } from "../src/core/log.ts";
 import { validateConfig } from "../src/core/config.ts";
 import { computeSignature } from "../src/core/signature.ts";
 import { openDatabase } from "../src/core/store/db.ts";
 import { countQueued } from "../src/core/store/jobs.ts";
 import { createReceiver } from "../src/host/receiver.ts";
+import { createLogger } from "../src/core/log.ts";
 import { tempDbPath } from "./helpers.ts";
 
 const SECRET = "test-secret";
+const logger = createLogger({ level: "error", write: () => {} });
 const PAYLOAD = JSON.stringify({
   action: "opened",
   repository: { full_name: "devcxl/xxxxxxxx" },
-  pull_request: { number: 7, head: { sha: "abc123" } },
-  sender: { login: "devcxl" },
+  pull_request: {
+    number: 7,
+    draft: false,
+    changed_files: 2,
+    additions: 10,
+    deletions: 2,
+    head: { sha: "abc123", repo: { full_name: "devcxl/xxxxxxxx" } },
+  },
+  sender: { login: "devcxl", type: "User" },
 });
 
 function setup(overrides: Record<string, unknown> = {}) {
   const db = openDatabase(tempDbPath());
-  const config = validateConfig({ listen: { secret: SECRET, port: 0 }, ...overrides });
-  const logger = createLogger({ level: "error", write: () => {} });
+  const config = validateConfig({
+    listen: { secret: SECRET, port: 0 },
+    repos: { "devcxl/xxxxxxxx": {} },
+    ...overrides,
+  });
   const receiver = createReceiver({ config, db, logger, secret: SECRET });
   return { db, config, receiver };
 }
@@ -38,7 +49,8 @@ function signedRequest(
   const headers = new Headers({ "content-type": "application/json" });
   const event = options.event === undefined ? "pull_request" : options.event;
   const delivery = options.delivery === undefined ? "delivery-1" : options.delivery;
-  const signature = options.signature === undefined ? computeSignature(SECRET, new TextEncoder().encode(body)) : options.signature;
+  const signature =
+    options.signature === undefined ? computeSignature(SECRET, new TextEncoder().encode(body)) : options.signature;
   if (event) headers.set("x-github-event", event);
   if (delivery) headers.set("x-github-delivery", delivery);
   if (signature) headers.set("x-hub-signature-256", signature);
@@ -89,14 +101,14 @@ describe("receiver (request path)", () => {
     db.close();
   });
 
-  test("202 plus a job id for a valid delivery, 200 duplicate for a repeat", async () => {
+  test("202 plus a review job for a routed delivery", async () => {
     const { receiver, db } = setup();
     const first = await receiver.handle(signedRequest());
     expect(first.status).toBe(202);
     const body = (await first.json()) as { outcome: string; job_id: string; kind: string };
     expect(body.outcome).toBe("accepted");
     expect(body.job_id).toBe("delivery-1");
-    expect(body.kind).toBe("unknown");
+    expect(body.kind).toBe("review");
     expect(countQueued(db)).toBe(1);
 
     const second = await receiver.handle(signedRequest());
@@ -106,12 +118,42 @@ describe("receiver (request path)", () => {
     db.close();
   });
 
-  test("reports a business-key duplicate as ignored", async () => {
+  test("a repeat of the same business key is reported as ignored", async () => {
     const { receiver, db } = setup();
     await receiver.handle(signedRequest());
     const response = await receiver.handle(signedRequest({ delivery: "delivery-2" }));
     expect(await response.json()).toMatchObject({ outcome: "ignored" });
     expect(countQueued(db)).toBe(1);
+    db.close();
+  });
+
+  test("an unroutable event is recorded but not queued", async () => {
+    const { receiver, db } = setup();
+    const response = await receiver.handle(signedRequest({ event: "push", delivery: "delivery-push" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ outcome: "ignored", reason: "event-not-handled:push" });
+    expect(countQueued(db)).toBe(0);
+    db.close();
+  });
+
+  test("a pull request from an unconfigured repository is ignored", async () => {
+    const { receiver, db } = setup();
+    const body = PAYLOAD.replace("devcxl/xxxxxxxx", "someone/else");
+    const response = await receiver.handle(
+      signedRequest({ body, signature: computeSignature(SECRET, new TextEncoder().encode(body)) }),
+    );
+    expect(await response.json()).toMatchObject({ outcome: "ignored", reason: "repo-not-configured:someone/else" });
+    expect(countQueued(db)).toBe(0);
+    db.close();
+  });
+
+  test("a draft pull request is ignored", async () => {
+    const { receiver, db } = setup();
+    const body = PAYLOAD.replace('"draft":false', '"draft":true');
+    const response = await receiver.handle(
+      signedRequest({ body, signature: computeSignature(SECRET, new TextEncoder().encode(body)) }),
+    );
+    expect(await response.json()).toMatchObject({ outcome: "ignored", reason: "draft" });
     db.close();
   });
 
@@ -136,7 +178,10 @@ describe("receiver (request path)", () => {
   test("drops deliveries when the queue is full", async () => {
     const { receiver, db } = setup({ limits: { queueMax: 1 } });
     await receiver.handle(signedRequest());
-    const response = await receiver.handle(signedRequest({ delivery: "delivery-2" }));
+    const body = PAYLOAD.replace('"sha":"abc123"', '"sha":"def456"');
+    const response = await receiver.handle(
+      signedRequest({ body, delivery: "delivery-2", signature: computeSignature(SECRET, new TextEncoder().encode(body)) }),
+    );
     expect(await response.json()).toMatchObject({ outcome: "dropped", reason: "queue-full" });
     db.close();
   });

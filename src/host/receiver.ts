@@ -2,7 +2,8 @@ import type { Database } from "bun:sqlite";
 import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
 import { verifySignature } from "../core/signature.ts";
-import { handleDelivery, type DeliveryDecision } from "../core/store/jobs.ts";
+import { handleDelivery, recordDelivery, type DeliveryDecision } from "../core/store/jobs.ts";
+import { route } from "../core/router/route.ts";
 
 export interface Receiver {
   /** Actual bound port, or null while the socket is not held by this instance. */
@@ -47,16 +48,6 @@ function readEventFacts(headers: Headers, payload: unknown): EventFacts {
     headSha: typeof pull?.head?.sha === "string" ? pull.head.sha : null,
     sender: typeof body.sender?.login === "string" ? body.sender.login : null,
   };
-}
-
-/**
- * M0 has no router yet, so the key is a placeholder that still exercises the de-duplication path.
- * M1/M2 move this into core/router with kind-specific keys (design §6, §9.2).
- */
-function buildDedupeKey(facts: EventFacts): string {
-  const target = facts.targetNumber > 0 ? `#${facts.targetNumber}` : "";
-  const sha = facts.headSha ? `@${facts.headSha}` : "";
-  return `unknown:${facts.event}${facts.action ? `.${facts.action}` : ""}:${facts.repo}${target}${sha}`;
 }
 
 export function createReceiver(options: {
@@ -117,13 +108,38 @@ export function createReceiver(options: {
     }
 
     const facts = readEventFacts(request.headers, payload);
+    const routed = route({
+      event: facts.event,
+      action: facts.action,
+      payload: payload as Record<string, unknown>,
+      config,
+    });
+
+    if (routed.kind === "none") {
+      const isNew = recordDelivery(db, { ...facts, outcome: "ignored", reason: routed.reason }, now());
+      logger.info("delivery ignored", {
+        event: facts.event,
+        action: facts.action,
+        repo: facts.repo,
+        deliveryId,
+        reason: routed.reason,
+      });
+      return isNew
+        ? json(200, { outcome: "ignored", reason: routed.reason })
+        : json(200, { outcome: "duplicate" });
+    }
+
     const decision: DeliveryDecision = handleDelivery(
       db,
       {
         ...facts,
         payload: JSON.stringify(payload),
         queueMax: config.limits.queueMax,
-        dedupeKey: buildDedupeKey(facts),
+        kind: routed.kind,
+        dedupeKey: routed.dedupeKey,
+        targetNumber: routed.targetNumber,
+        headSha: routed.headSha,
+        priority: routed.priority,
       },
       now(),
     );

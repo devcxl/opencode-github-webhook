@@ -1,23 +1,9 @@
 import type { Database } from "bun:sqlite";
 import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
+import type { JobHandler, JobOutcome } from "../core/jobs/types.ts";
 import { appendJobEvent } from "../core/store/db.ts";
 import { claimNextJob, finishJob, recoverStaleRunning, type Job } from "../core/store/jobs.ts";
-
-export interface JobOutcome {
-  status: "succeeded" | "failed" | "skipped" | "expired";
-  reason?: string;
-  error?: string;
-}
-
-export interface JobHandlerContext {
-  db: Database;
-  config: Config;
-  logger: Logger;
-  signal: AbortSignal;
-}
-
-export type JobHandler = (job: Job, context: JobHandlerContext) => Promise<JobOutcome>;
 
 export interface WorkerLoop {
   start(): void;
@@ -74,7 +60,19 @@ export function createWorkerLoop(options: {
 
     try {
       const outcome = await processJob(job);
-      finishJob(db, { id: job.id, status: outcome.status, reason: outcome.reason, error: outcome.error }, now());
+      finishJob(
+        db,
+        {
+          id: job.id,
+          status: outcome.status,
+          reason: outcome.reason,
+          error: outcome.error,
+          sessionId: outcome.sessionId ?? null,
+          worktree: outcome.worktree ?? null,
+          branch: outcome.branch ?? null,
+        },
+        now(),
+      );
       appendJobEvent(db, job.id, outcome.status, outcome.reason ?? outcome.error, now());
       jobLogger.info("job finished", { status: outcome.status, reason: outcome.reason });
     } catch (error) {

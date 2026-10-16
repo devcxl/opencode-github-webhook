@@ -1,19 +1,27 @@
 import { Plugin } from "@opencode/plugin";
-import { ConfigError, loadConfigFile, resolveSecret } from "../core/config.ts";
+import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core/config.ts";
+import { createGitHubClient } from "../core/github/client.ts";
+import { createWriteQueue } from "../core/github/writeQueue.ts";
+import { createTextCollector } from "../core/session/text-collector.ts";
+import { createReviewHandler } from "../core/jobs/review.ts";
+import type { JobHandler } from "../core/jobs/types.ts";
 import { createLogger } from "../core/log.ts";
-import { defaultConfigPath, defaultDbPath } from "../core/state.ts";
+import { defaultConfigPath, defaultDbPath, worktreesDir } from "../core/state.ts";
 import { openDatabase } from "../core/store/db.ts";
+import { provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReceiver } from "./receiver.ts";
 import { registerControlPlane } from "./rpc.ts";
+import { createSessionRuntime, type PluginSessionContext } from "./session-runtime.ts";
 
-/**
- * M0 host wiring (design §2, §9.1).
- *
- * One plugin instance exists per opencode location; the first instance to bind the listen port
- * serves the webhooks, every instance may claim jobs from the shared queue, and the instance that
- * does not get the port keeps retrying with an exponential backoff.
- */
+function resolveToken(config: Config): string {
+  const token = process.env[config.github.tokenEnv];
+  if (!token || token.length === 0) {
+    throw new ConfigError(`github token is not configured: set the ${config.github.tokenEnv} environment variable`);
+  }
+  return token;
+}
+
 export default Plugin.define({
   id: "github-webhook",
   async setup(ctx) {
@@ -21,19 +29,59 @@ export default Plugin.define({
     const config = loadConfigFile(configPath);
     const logger = createLogger({ level: config.logLevel });
 
+    let secret: string;
+    let token: string;
     try {
-      resolveSecret(config);
+      secret = resolveSecret(config);
+      token = resolveToken(config);
     } catch (error) {
       if (error instanceof ConfigError) logger.error("plugin cannot start", { error: error.message, configPath });
       throw error;
     }
 
-    const secret = resolveSecret(config);
     const dbPath = config.store.dbPath ?? defaultDbPath();
     const db = openDatabase(dbPath);
 
+    // One long-lived event subscription: the session domain has no message-read method, so the
+    // assistant text comes from `session.text.ended` (docs/research §C11).
+    const collector = createTextCollector();
+    const events = new AbortController();
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({ signal: events.signal })) {
+          collector.handle(event as { type: string; data?: unknown });
+        }
+      } catch (error) {
+        if (!events.signal.aborted) logger.warn("event subscription ended", { error });
+      }
+    })();
+
+    const runtime = createSessionRuntime({ ctx: ctx as unknown as PluginSessionContext, collector, logger });
+    const github = createGitHubClient({ apiBase: config.github.apiBase, token, logger });
+    const writes = createWriteQueue({ minIntervalMs: config.limits.writeMinIntervalMs, logger });
+    const worktreesRoot = worktreesDir();
+
+    const handlers: Record<string, JobHandler> = {
+      review: createReviewHandler({
+        config,
+        github,
+        writes,
+        runtime,
+        worktreesRoot,
+        gitToken: token,
+        provision: (request) =>
+          provisionWorkspace({
+            ...request,
+            worktreesRoot,
+            maxDiffLines: config.repos[request.repo]?.review.maxDiffLines ?? 4000,
+            logger,
+          }),
+        remove: (workspace, removeLogger) => removeWorkspace(workspace, removeLogger),
+      }),
+    };
+
     const receiver = createReceiver({ config, db, logger, secret });
-    const loop = createWorkerLoop({ config, db, logger });
+    const loop = createWorkerLoop({ config, db, logger, handlers });
     receiver.start();
     loop.start();
 
@@ -45,9 +93,11 @@ export default Plugin.define({
       dryRun: config.dryRun,
       listener: receiver.port ?? "unbound",
       repos: Object.keys(config.repos),
+      handlers: Object.keys(handlers),
     });
 
     return async () => {
+      events.abort();
       if (control) await control.dispose();
       await loop.stop();
       receiver.stop();

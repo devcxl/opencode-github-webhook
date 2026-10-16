@@ -12,6 +12,8 @@ const labelDefinition = z.object({
 const repoConfig = z.object({
   /** Reuse an existing local clone instead of a full clone into the cache dir. */
   localPath: z.string().optional(),
+  /** Git remote for fetching; defaults to https://github.com/<repo>.git (GitHub Enterprise, SSH, tests). */
+  remoteUrl: z.string().optional(),
   /** Verification command for implement jobs (design §7 W3). */
   testCommand: z.string().optional(),
   allowForks: z.boolean().default(false),
