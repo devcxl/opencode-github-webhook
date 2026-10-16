@@ -1446,7 +1446,7 @@ Error: required flag(s) "events" not set
 
 | 方案 | 是否需要账号/额外服务 | 是否改仓库 webhook | 签名可验证 | 主要限制 | 证据 |
 | --- | --- | --- | --- | --- | --- |
-| **`gh webhook forward`（推荐）** | 只需 gh 已登录 | 是（后端临时建 hook，退出后由后端清理） | 是（`-S` 配 secret，头原样透传） | 一 repo/org 同时仅一人；不支持 App webhook；仅限开发用途 | 【已验证事实】+【已验证事实(官方文档)】 |
+| **`gh webhook forward`（推荐）** | 只需 gh 已登录 | 是（后端临时建 hook；⚠️ **2026-10-16 实测：退出后 hook 不会自动清理**，需手动 `gh api -X DELETE repos/{o}/{r}/hooks/{id}`，见 design.md §9.6） | 是（`-S` 配 secret，头原样透传） | 一 repo/org 同时仅一人；不支持 App webhook；仅限开发用途 | 【已验证事实】+【已验证事实(官方文档)】 |
 | **smee.io + smee-client** | 需在 smee.io 建 channel（公开 channel URL） | 是（手动把 Payload URL 设为 smee channel） | 是（secret 存在你自己的 webhook 配置里，smee 只转发） | channel URL 是公开的（任何人可读 payload）；需自行配 GitHub webhook；`smee-client` npm 版 5.0.0 | 【已验证事实(官方文档)】https://docs.github.com/en/webhooks/using-webhooks/handling-webhook-deliveries ；【已验证事实】`npm view smee-client version` → `5.0.0`；https://smee.io/ |
 | **ngrok / Cloudflare Tunnel** | 需注册账号（ngrok 免费档有域名限制） | 是（手动配 Payload URL 为公网 URL） | 是 | 暴露公网入口，需自己加鉴权；本机未安装 ngrok（`which ngrok` 无输出） | 【已验证事实】`npm view @ngrok/ngrok version` → `1.7.0`；`which ngrok` → not found |
 | **`gh api` 手动建/删临时 hook** | 只需 gh | 是（自己建自己删） | 是 | 需要外网可达 URL，除非配合隧道，否则无意义 | 【已验证事实(官方文档)】rest/repos/webhooks |

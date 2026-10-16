@@ -73,8 +73,20 @@ export function createReceiver(options: {
     if (request.method === "GET" && url.pathname === "/healthz") {
       return json(200, { status: server ? "listening" : "unbound", port: server?.port ?? null });
     }
-    if (url.pathname !== path) return json(404, { error: "not found" });
-    if (request.method !== "POST") return json(405, { error: "method not allowed", allow: "POST" });
+    // Log these: a tunnelled delivery that lands on the wrong path is invisible otherwise (the
+    // forwarder reports the status code back to GitHub, but nothing reaches our delivery table).
+    if (url.pathname !== path) {
+      logger.debug("request to an unknown path", {
+        path: url.pathname,
+        method: request.method,
+        event: request.headers.get("x-github-event"),
+      });
+      return json(404, { error: "not found" });
+    }
+    if (request.method !== "POST") {
+      logger.debug("request with an unsupported method", { path: url.pathname, method: request.method });
+      return json(405, { error: "method not allowed", allow: "POST" });
+    }
 
     let raw: Uint8Array;
     try {

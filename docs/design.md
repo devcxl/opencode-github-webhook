@@ -415,6 +415,13 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - 限流友好：每个 repo 每次对账只发 2–4 个 GET（`?state=open&per_page=50`），并在 `sync_state` 记游标与时间戳；`dryRun` 下只打印将要入队的清单。
 - **这是"入口非 7×24"的补偿手段，也是重启后自动续上的机制**——设计上把它当成一等公民，而不是兜底补丁。
 
+### 9.6 转发通道的实测运维事实（见 `docs/guides/live-forwarding.md`）
+
+- **临时 hook 不会自动回收**：`gh webhook forward` 退出后 hook 仍 `active`。GitHub 限制"每种事件类型最多 20 个 hook"，所以每次联调结束都要确认并删除：`gh api repos/{o}/{r}/hooks`（列）→ `gh api -X DELETE repos/{o}/{r}/hooks/{id}`。建议把这一条写进本地联调清单。
+- **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径会记 `request to an unknown path`。
+- **同一 repo 同时仅一人可转发**（官方限制）；`repo` scope 足够仓库级转发，`admin:org_hook` 只在 org 级需要。
+- 转发器**不带 `--url`** 时才把 payload 打到 stdout（`[LOG] received event "..."` 也只在这种模式下打印）；带 `--url` 时它是静默转发。
+
 ### 9.5 背压与预算
 
 - 队列上限（默认 200）。溢出按优先级丢弃（`implement > review > triage`），记 `outcome:"dropped"` + WARN + 计数器；**绝不让接收端阻塞**（C6）。
@@ -547,7 +554,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 
 | # | 问题 | 影响 | 验证方式 |
 | --- | --- | --- | --- |
-| Q1 | repo 级 `gh webhook forward` 需要的 PAT scope（本机 scopes 为 `admin:public_key, gist, read:org, repo, workflow`，不含 `admin:repo_hook`；调研 §E1） | 决定联调是否要先 `gh auth refresh -s admin:repo_hook` | 直接跑一次转发看报错 |
+| Q1 | ~~repo 级 `gh webhook forward` 需要的 PAT scope~~ | — | **已答（真实联调）**：只需 `repo`。后端用该 token 成功创建 hook，本地也能删除。证据见 [`docs/guides/live-forwarding.md`](./guides/live-forwarding.md) §3 |
 | Q2 | `ctx.session.create` 是否接受自定义 `id`（用于创建幂等） | 崩溃恢复语义 | 传 `id: "ses_bot_test"` 试一次 |
 | Q3 | `ctx.session.wait` 是否有服务端超时 | 决定客户端 deadline 用法 | 长跑并计时 |
 | Q4 | 给 PR 打标签触发 `issues:labeled` 还是 `pull_request:labeled`（调研 §E3） | 订阅面正确性 | 一次转发同时订阅两者观察 |
