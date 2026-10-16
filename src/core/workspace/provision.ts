@@ -47,22 +47,25 @@ function defaultRemoteUrl(repo: string): string {
  */
 export async function provisionWorkspace(request: WorkspaceRequest): Promise<Workspace> {
   const { repo, prNumber, baseRef, jobId, token, worktreesRoot, logger } = request;
-  const git = { token, logger, timeoutMs: request.timeoutMs };
+  const base = { token, logger, timeoutMs: request.timeoutMs };
   const sourceRepo = request.localPath ?? cacheRepoDir(worktreesRoot, repo);
   const remoteUrl = request.remoteUrl ?? defaultRemoteUrl(repo);
   const workspacePath = join(worktreesRoot, repo.replace("/", "__"), jobId);
 
   if (request.localPath) {
-    await runGitOrThrow(["rev-parse", "--git-dir"], { ...git, cwd: sourceRepo });
+    await runGitOrThrow(["rev-parse", "--git-dir"], { ...base, cwd: sourceRepo });
   } else {
     await mkdir(dirname(sourceRepo), { recursive: true });
-    const exists = await runGitOrThrow(["rev-parse", "--git-dir"], { ...git, cwd: sourceRepo }).then(
+    const exists = await runGitOrThrow(["rev-parse", "--git-dir"], { ...base, cwd: sourceRepo }).then(
       () => true,
       () => false,
     );
     if (!exists) {
       logger.info("cloning repository cache", { repo, sourceRepo });
-      await runGitOrThrow(["clone", "--bare", "--filter=blob:none", remoteUrl, sourceRepo], git);
+      await runGitOrThrow(["clone", "--bare", "--filter=blob:none", remoteUrl, sourceRepo], {
+        ...base,
+        cwd: dirname(sourceRepo),
+      });
     }
   }
 
@@ -76,21 +79,26 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
       `+refs/pull/${prNumber}/head:refs/ghw/pull/${prNumber}`,
       `+refs/heads/${baseRef}:refs/ghw/base/${baseRef}`,
     ],
-    git,
+    { ...base, cwd: sourceRepo },
   );
 
   await rm(workspacePath, { recursive: true, force: true });
   await mkdir(dirname(workspacePath), { recursive: true });
-  await runGitOrThrow(["worktree", "add", "--detach", workspacePath, `refs/ghw/pull/${prNumber}`], git);
+  await runGitOrThrow(["worktree", "add", "--detach", workspacePath, `refs/ghw/pull/${prNumber}`], {
+    ...base,
+    cwd: sourceRepo,
+  });
 
-  const headSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...git, cwd: workspacePath })).stdout.trim();
+  const headSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...base, cwd: workspacePath })).stdout.trim();
   const baseSha = (
-    await runGitOrThrow(["merge-base", `refs/ghw/base/${baseRef}`, "HEAD"], { ...git, cwd: workspacePath })
+    await runGitOrThrow(["merge-base", `refs/ghw/base/${baseRef}`, "HEAD"], { ...base, cwd: workspacePath })
   ).stdout.trim();
 
-  const diff = (await runGitOrThrow(["diff", "--no-color", baseSha, headSha], { ...git, cwd: workspacePath })).stdout;
-  const nameStatus = (await runGitOrThrow(["diff", "--name-status", baseSha, headSha], { ...git, cwd: workspacePath }))
+  const diff = (await runGitOrThrow(["diff", "--no-color", baseSha, headSha], { ...base, cwd: workspacePath }))
     .stdout;
+  const nameStatus = (
+    await runGitOrThrow(["diff", "--name-status", baseSha, headSha], { ...base, cwd: workspacePath })
+  ).stdout;
 
   const lines = diff.split("\n");
   const truncated = lines.length > request.maxDiffLines;
@@ -136,6 +144,8 @@ export async function removeWorkspace(workspace: Workspace, logger: Logger, time
       error: (error as Error).message,
     });
     await rm(workspace.path, { recursive: true, force: true });
-    await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, logger, timeoutMs }).catch(() => undefined);
+    await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, logger, timeoutMs }).catch(
+      () => undefined,
+    );
   }
 }

@@ -46,6 +46,17 @@ async function makeFakeRemote(): Promise<{ remote: string; root: string; headSha
 }
 
 describe("workspace provisioning", () => {
+  /**
+   * Regression guard: a missing `cwd` made git operate on the repository the test process ran in.
+   * That silently passed the assertions above while polluting the project repository, so assert
+   * that this repository stays clean of our refs and worktrees.
+   */
+  test("never touches the repository the tests themselves run in", async () => {
+    const projectRepo = new URL("..", import.meta.url).pathname;
+    const refs = await runGitOrThrow(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: projectRepo });
+    expect(refs.stdout.trim()).toBe("");
+  });
+
   test("clones a cache, fetches the pull ref, checks out a worktree and writes the diff", async () => {
     const { remote, root, headSha } = await makeFakeRemote();
     const worktreesRoot = join(root, "worktrees");

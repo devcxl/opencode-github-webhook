@@ -7,7 +7,11 @@ export interface GitResult {
 }
 
 export interface GitOptions {
-  cwd?: string;
+  /**
+   * Required on purpose: a missing cwd made git run inside whatever directory the caller happened
+   * to be in (the live acceptance run failed on exactly this, and a unit test masked it).
+   */
+  cwd: string;
   timeoutMs?: number;
   /** Bearer token for private repositories; injected per invocation, never written to config. */
   token?: string;
@@ -26,7 +30,7 @@ export function gitArgs(args: readonly string[], token?: string): string[] {
   return [...prefix, "-c", `http.extraheader=Authorization: Bearer ${token}`, ...args];
 }
 
-export async function runGit(args: readonly string[], options: GitOptions = {}): Promise<GitResult> {
+export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
   const argv = gitArgs(args, options.token);
   options.logger?.debug("git", { args: redact(argv), cwd: options.cwd });
@@ -51,7 +55,7 @@ export async function runGit(args: readonly string[], options: GitOptions = {}):
   }
 }
 
-export async function runGitOrThrow(args: readonly string[], options: GitOptions = {}): Promise<GitResult> {
+export async function runGitOrThrow(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const result = await runGit(args, options);
   if (result.code !== 0) {
     throw new Error(`git ${redact(args).join(" ")} failed with ${result.code}: ${result.stderr.trim().slice(0, 400)}`);
