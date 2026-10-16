@@ -38,10 +38,30 @@ export interface ForwardChannel {
 /** GitHub's forwarding service puts its hook on this host; that is what the sweep looks for. */
 export const FORWARDER_URL_PREFIX = "https://webhook-forwarder.github.com";
 
-/** The wire shape of every frame, in both directions (see ADR 0004). */
+/**
+ * The wire shape of every frame, in both directions (see ADR 0004).
+ *
+ * The Go client decodes with `encoding/json`, which matches field names case-insensitively — so the
+ * key it writes is not guaranteed to be exactly `Header`/`Body`. Live evidence (M5 acceptance): the
+ * first real frame did not carry `Header`/`Body` as spelled here and was rejected as "missing
+ * X-GitHub-Event". Parsing therefore accepts the plausible spellings, and a frame we cannot read is
+ * logged with its real keys instead of failing silently.
+ */
 export interface ForwardFrame {
   Header?: Record<string, string[]>;
+  header?: Record<string, string[]>;
+  headers?: Record<string, string[]>;
   Body?: string;
+  body?: string;
+  payload?: string;
+}
+
+function frameHeaders(frame: ForwardFrame): Record<string, string[]> | undefined {
+  return frame.Header ?? frame.header ?? frame.headers;
+}
+
+function frameBody(frame: ForwardFrame): string {
+  return frame.Body ?? frame.body ?? frame.payload ?? "";
 }
 
 interface HookRecord {
@@ -207,8 +227,15 @@ export function createForwardChannel(options: {
       return;
     }
 
-    const headers = headersFromFrame(frame.Header);
-    const raw = new Uint8Array(Buffer.from(frame.Body ?? "", "base64"));
+    const headers = headersFromFrame(frameHeaders(frame));
+    const raw = new Uint8Array(Buffer.from(frameBody(frame), "base64"));
+    if (!headers.get("x-github-event")) {
+      logger.warn("forward channel got a frame without GitHub headers", {
+        repo,
+        keys: Object.keys(frame as object),
+        headerKeys: Object.keys(frameHeaders(frame) ?? {}),
+      });
+    }
     const result = connection.deliver({ headers, raw });
 
     state.received += 1;

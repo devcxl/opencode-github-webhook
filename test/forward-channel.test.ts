@@ -72,6 +72,8 @@ function startWebhookServer() {
     steps,
     receipts,
     send: (frame: ForwardFrame) => sockets.forEach((socket) => socket.send(JSON.stringify(frame))),
+    /** Send an arbitrary shape, to prove what the parser tolerates. */
+    sendRaw: (value: unknown) => sockets.forEach((socket) => socket.send(JSON.stringify(value))),
     /** Drop the connection the way a network failure does, so the client sees an abnormal close. */
     drop: () => sockets.forEach((socket) => socket.terminate()),
     /** A polite server-side close: the channel must not fight it. */
@@ -405,6 +407,25 @@ describe("forward channel", () => {
     expect(text).not.toContain(SECRET);
     expect(lines.some((line) => line.msg.includes("allowlist"))).toBe(true);
 
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("a frame spelled with different key casing is still understood", async () => {
+    // Live evidence: the first real frame did not use exactly `Header`/`Body`. The Go client decodes
+    // case-insensitively, so our parser must not depend on the spelling.
+    const { db, channel, server } = setup();
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    const english = frame();
+    server.sendRaw({ header: english.Header!, body: english.Body! });
+    await waitFor(() => listJobs(db).length === 1, "the delivery to become a job");
+    await waitFor(() => server.receipts.length === 1, "the receipt to come back");
+
+    expect(server.receipts[0]!.Status).toBe(202);
+    expect(channel.status()[0]!.received).toBe(1);
     await channel.stop();
     server.close();
     db.close();
