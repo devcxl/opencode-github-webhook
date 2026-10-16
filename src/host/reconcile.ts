@@ -4,7 +4,7 @@ import type { GitHubClient } from "../core/github/client.ts";
 import { fetchOpenPullRequests, fetchReadyIssues } from "../core/github/reconcile.ts";
 import type { Logger } from "../core/log.ts";
 import { planReconciliation, type ReconcileRequest, type SkippedTarget, type SnapshotReadyIssue, type SnapshotPullRequest } from "../core/reconcile/plan.ts";
-import { enqueueJob, listLiveJobKeys, recoverStaleRunning } from "../core/store/jobs.ts";
+import { enqueueJob, listJobKeysWithStatus, recoverStaleRunning } from "../core/store/jobs.ts";
 import { upsertSyncState } from "../core/store/syncState.ts";
 
 export interface ReconcileReport {
@@ -70,7 +70,7 @@ export function createReconciler(options: {
           repo,
           pulls,
           readyIssues,
-          liveJobKeys: listLiveJobKeys(options.db),
+          knownJobs: listJobKeysWithStatus(options.db),
           availableKinds: options.availableKinds,
         };
         const plan = planReconciliation({ snapshot, config: options.config });
@@ -108,11 +108,14 @@ export function createReconciler(options: {
         const report: ReconcileReport = { repo, queued, skipped: plan.skipped, recovered, raced };
         reports.push(report);
 
+        // `planned` is what the snapshot says is missing; `queued` is what this cycle actually
+        // wrote. In a dry run nothing is written, so `planned` is the whole point of the report.
         logger.info(options.config.dryRun ? "dry run: reconcile plan" : "reconcile cycle done", {
           repo,
           openPulls: pulls.length,
           readyIssues: readyIssues.length,
-          queued: queued.map((request) => `${request.kind}#${request.targetNumber} (${request.reason})`),
+          planned: plan.requests.map((request) => `${request.kind}#${request.targetNumber} (${request.reason})`),
+          queued: queued.map((request) => `${request.kind}#${request.targetNumber}`),
           skipped: plan.skipped.map((entry) => `${entry.target} (${entry.reason})`),
           raced: raced.length,
           recovered,

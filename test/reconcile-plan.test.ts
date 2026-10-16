@@ -15,7 +15,7 @@ function snapshot(overrides: Partial<ReconcileSnapshot> = {}): ReconcileSnapshot
     repo: REPO,
     pulls: [],
     readyIssues: [],
-    liveJobKeys: [],
+    knownJobs: [],
     availableKinds: ["review", "ready", "triage"],
     ...overrides,
   };
@@ -43,16 +43,19 @@ describe("reconcile planner: pull requests", () => {
 
   test("never queues work that already has a job (queued, running or succeeded)", () => {
     const plan = planReconciliation({
-      snapshot: snapshot({ pulls: [pull()], liveJobKeys: [`review:${REPO}#7@abc123`] }),
+      snapshot: snapshot({
+        pulls: [pull()],
+        knownJobs: [{ dedupeKey: `review:${REPO}#7@abc123`, status: "succeeded" }],
+      }),
       config: config(),
     });
     expect(plan.requests).toEqual([]);
-    expect(plan.skipped).toEqual([{ target: `${REPO}#7`, reason: "job-exists" }]);
+    expect(plan.skipped).toEqual([{ target: `${REPO}#7`, reason: "job-succeeded" }]);
   });
 
   test("a new head is new work, even for the same pull request", () => {
     const plan = planReconciliation({
-      snapshot: snapshot({ pulls: [pull({ headSha: "def456" })], liveJobKeys: [`review:${REPO}#7@abc123`] }),
+      snapshot: snapshot({ pulls: [pull({ headSha: "def456" })], knownJobs: [{ dedupeKey: `review:${REPO}#7@abc123`, status: "queued" }] }),
       config: config(),
     });
     expect(plan.requests[0]?.dedupeKey).toBe(`review:${REPO}#7@def456`);
@@ -120,17 +123,17 @@ describe("reconcile planner: ready issues", () => {
     const live = planReconciliation({
       snapshot: snapshot({
         readyIssues: [{ number: 11, bodyHash: "hash1", labelActor: "devcxl" }],
-        liveJobKeys: [`ready:${REPO}#11@hash1`],
+        knownJobs: [{ dedupeKey: `ready:${REPO}#11@hash1`, status: "succeeded" }],
       }),
       config: config(),
     });
     expect(live.requests).toEqual([]);
-    expect(live.skipped).toEqual([{ target: `${REPO}#11`, reason: "job-exists" }]);
+    expect(live.skipped).toEqual([{ target: `${REPO}#11`, reason: "job-succeeded" }]);
 
     const edited = planReconciliation({
       snapshot: snapshot({
         readyIssues: [{ number: 11, bodyHash: "hash2", labelActor: "devcxl" }],
-        liveJobKeys: [`ready:${REPO}#11@hash1`],
+        knownJobs: [{ dedupeKey: `ready:${REPO}#11@hash1`, status: "succeeded" }],
       }),
       config: config(),
     });

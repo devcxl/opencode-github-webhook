@@ -75,7 +75,7 @@ describe("reconciler", () => {
     const second = await reconciler.runOnce();
 
     expect(second[0]!.queued).toEqual([]);
-    expect(second[0]!.skipped).toEqual([{ target: `${REPO}#7`, reason: "job-exists" }]);
+    expect(second[0]!.skipped).toEqual([{ target: `${REPO}#7`, reason: "job-queued" }]);
     expect(listJobs(db)).toHaveLength(1);
     db.close();
   });

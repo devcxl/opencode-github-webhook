@@ -93,12 +93,19 @@ export function listJobs(db: Database, options: { limit?: number; status?: JobSt
   return rows.map(toJob);
 }
 
-/** Dedupe keys of jobs that are queued, running or succeeded: "this work is already handled". */
-export function listLiveJobKeys(db: Database): string[] {
+/**
+ * The newest job for every dedupe key, whatever its status. Reconcile uses this to decide what
+ * "already handled" means, and it must include failures: otherwise a job that always fails would
+ * be re-queued on every cycle.
+ */
+export function listJobKeysWithStatus(db: Database): { dedupeKey: string; status: JobStatus }[] {
   const rows = db
-    .query("select distinct dedupe_key from jobs where status in ('queued', 'running', 'succeeded')")
-    .all() as { dedupe_key: string }[];
-  return rows.map((row) => row.dedupe_key);
+    .query(
+      `select dedupe_key, status from jobs j
+       where created_at = (select max(created_at) from jobs where dedupe_key = j.dedupe_key)`,
+    )
+    .all() as { dedupe_key: string; status: string }[];
+  return rows.map((row) => ({ dedupeKey: row.dedupe_key, status: row.status as JobStatus }));
 }
 
 export function countQueued(db: Database): number {

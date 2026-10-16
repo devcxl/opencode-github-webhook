@@ -23,8 +23,15 @@ export interface ReconcileSnapshot {
   repo: string;
   pulls: SnapshotPullRequest[];
   readyIssues: SnapshotReadyIssue[];
-  /** Dedupe keys of jobs that are queued, running or already succeeded. */
-  liveJobKeys: string[];
+  /**
+   * Every dedupe key that already has a job behind it, with that job's status.
+   *
+   * This is intentionally *every* status, not only queued/running/succeeded: reconcile creating a
+   * new job for a key whose job just failed would retry a doomed piece of work on every cycle —
+   * an unattended cost loop. Terminal failures are re-attempted by the operator instead (RPC
+   * `retry`, or editing the issue so the content hash changes).
+   */
+  knownJobs: { dedupeKey: string; status: string }[];
   /** Task kinds this process can actually run; anything else must not be queued. */
   availableKinds: string[];
 }
@@ -58,7 +65,7 @@ export function planReconciliation(input: { snapshot: ReconcileSnapshot; config:
   const { snapshot, config } = input;
   const requests: ReconcileRequest[] = [];
   const skipped: SkippedTarget[] = [];
-  const live = new Set(snapshot.liveJobKeys);
+  const handled = new Map(snapshot.knownJobs.map((job) => [job.dedupeKey, job.status]));
   const canRun = (kind: string) => snapshot.availableKinds.includes(kind);
 
   const repoConfig = config.repos[snapshot.repo];
@@ -75,7 +82,7 @@ export function planReconciliation(input: { snapshot: ReconcileSnapshot; config:
         skipped.push({ target, reason: `too-many-files:${pull.changedFiles}` });
       } else if (pull.changedLines > repoConfig.review.maxDiffLines) {
         skipped.push({ target, reason: `diff-too-large:${pull.changedLines}` });
-      } else if (live.has(dedupeKey)) skipped.push({ target, reason: "job-exists" });
+      } else if (handled.has(dedupeKey)) skipped.push({ target, reason: `job-${handled.get(dedupeKey)}` });
       else {
         requests.push({
           kind: "review",
@@ -95,7 +102,7 @@ export function planReconciliation(input: { snapshot: ReconcileSnapshot; config:
       const dedupeKey = `ready:${snapshot.repo}#${issue.number}@${issue.bodyHash}`;
 
       if (!issue.labelActor) skipped.push({ target, reason: "no-label-actor" });
-      else if (live.has(dedupeKey)) skipped.push({ target, reason: "job-exists" });
+      else if (handled.has(dedupeKey)) skipped.push({ target, reason: `job-${handled.get(dedupeKey)}` });
       else {
         requests.push({
           kind: "ready",

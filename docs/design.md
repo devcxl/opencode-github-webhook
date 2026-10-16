@@ -408,10 +408,12 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 
 ### 9.4 对账（补 C5 的空缺）
 
-- 加载时 + 每 `reconcile.intervalMs`（默认 15min）执行一次：
-  1. 列出目标仓库 open PR，凡 `head_sha` 未被我们 review 过的 → 入队 review；
-  2. 列出带 `ready` 标签的 open issue，凡无对应 job（且 intent 已定）→ 入队；
-  3. 清理 `running` 的僵尸任务（§9.3）。
+- 加载时 + 每 `reconcile.intervalMs`（默认 15min）执行一次，每仓库 2 个 GET（open PR 列表 + 带 `ready` 标签的 issue 列表）；
+  对"需要入队但还没有任何任务"的 ready issue 才会再各发 1 个 timeline GET（上限 5 个/周期）去解析**是谁打的标签**。
+- 纯规划器决策（`planReconciliation`）：入队 + 跳过都要给出理由，dry run 只打印 `planned`（真机可见 `review#1 (unreviewed-head:…)`、`#19 (draft)`、`ready#3 (ready-label-by:devcxl)`）。
+- **"已有任务"包含终态**：`queued/running/succeeded/failed/expired/skipped` 都算已处理（跳过理由带状态，如 `job-succeeded`、`job-failed`）。原因：终态也重排会让每个周期都重试同一件注定失败的活，形成无人监管的花钱回环；失败件由操作者用 RPC `retry` 或改动 issue 正文（内容 hash 变化）后重来。
+- **无人打标签的 ready 不给入队**：timeline 找不到打标签者时跳过并记 `no-label-actor`——授权令牌必须能追溯到人，对账不能凭"标签还在"就开工。
+- 僵尸任务（`running` 超期）由每次对账顺带执行 `recoverStaleRunning`（幂等）。
 - 限流友好：每个 repo 每次对账只发 2–4 个 GET（`?state=open&per_page=50`），并在 `sync_state` 记游标与时间戳；`dryRun` 下只打印将要入队的清单。
 - **这是"入口非 7×24"的补偿手段，也是重启后自动续上的机制**——设计上把它当成一等公民，而不是兜底补丁。
 
@@ -531,7 +533,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 | **M0** 宿主骨架 | config / store(bun:sqlite) / listener / loop / rpc / 日志 | **已完成**（记录见 [`docs/guides/m0-acceptance.md`](./guides/m0-acceptance.md)）：`bun test` 38/38 + 官方签名向量；隔离实例里 8080 绑定、202/duplicate/401/ignored/dropped 全部符合预期；控制面 RPC 可用；**持久化**（重启后 queued/stale-running 恢复并处理）与**端口争用退避**（1.5s→3s→6s，释放后自动绑定）通过。未做：真实仓库的 `gh webhook forward` 联调（需目标仓库 + `admin:repo_hook`，见 §15 Q1） |
 | **M1** W1 review | workspace 供给/回收、session 编排、输出解析（事件通道）、行内评论定位、写回层 | dry-run 对真实 PR 产出评审意图，人工比对；关闭 dryRun 后提交一次 `COMMENT` review（含 ≥1 行内评论）；不在 diff 内的行号 → 降级进 summary 且**不产生 422**；同 `head_sha` 重复投递不产生第二条 review |
 | **M2** W2 triage | 路由表、标签闭集、issue_state | **已完成**（记录见 [`docs/guides/m2-acceptance.md`](./guides/m2-acceptance.md)）：`bun test` 118/118；5 个真实 issue 回放判定全对（`#2 bug`、`#3 enhancement`、`#4 question`、`#5 needs-triage`、`#6 已带 bug 不重复 POST`）；两层 `author_association` 闸门均生效（含"伪造 payload 被任务层按真实 API 数据拦下"）；真机另修 4 个缺陷（durable 事件晚于 idle、createMissingLabels 过度创建、每日上限误计排队、scratch 目录导致实例堆积） |
-| **M3** W3 ready（[#9](https://github.com/devcxl/opencode-github-webhook/issues/9)） | reply / implement、预算闸门、draft PR、**对账** | 测试仓库端到端：question → 评论答复；feature → 分支 + draft PR（确认未推 master、无任何 merge 调用）；把 `perJobUsd` 调到 0.01 → session 被 interrupt 且记 `expired(budget)`；**停掉 opencode → 期间手动改一个 PR → 重启 → 对账自动补齐 review**（这是 C5 的核心验收） |
+| **M3** W3 ready（[#9](https://github.com/devcxl/opencode-github-webhook/issues/9)）| reply / implement、预算闸门、draft PR、**对账** | 测试仓库端到端：question → 评论答复；feature → 分支 + draft PR（确认未推 master、无任何 merge 调用）；把 `perJobUsd` 调到 0.01 → session 被 interrupt 且记 `expired(budget)`；**停掉 opencode → 期间手动改一个 PR → 重启 → 对账自动补齐 review**（这是 C5 的核心验收） |
 | **M4** 插件护栏（[#10](https://github.com/devcxl/opencode-github-webhook/issues/10)） | 三个 agent 定义 + transform + 工具白名单 + 拦截 + 权限兜底 | 注入语料（正文要求输出 `.env` / 要求 merge）→ 断言无敏感内容出现在任何 GitHub 写回中；`read .env` 被拦；`permission.asked` 被自动 reject；三个 agent 的工具集与白名单一致（快照测试）；**一次真实模型请求验证 C16 的残留部分**（`context` / `execute.before` 的求值是否同样晚于实例加载） |
 
 每阶段结束：`bun test` 全绿 + 验收命令留档到 `docs/guides/`，并在首个 commit 落 3 条 ADR（§14）。
