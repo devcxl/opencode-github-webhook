@@ -1,12 +1,12 @@
 import type { Database } from "bun:sqlite";
 import type { Logger } from "../log.ts";
-import { parseContract } from "../output/parse.ts";
 import { triageResult, type TriageLabel } from "../output/schema.ts";
 import { readOnlyPermissions } from "../policy/permissions.ts";
 import { buildTriagePrompt, TRIAGE_RETRY_PROMPT } from "../prompt/triage.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { getIssueState, upsertIssueState } from "../store/issueState.ts";
+import { runContractSession } from "./session-run.ts";
 
 /** Default lifetime of a stored classification before it is re-derived. */
 export const DEFAULT_REUSE_MS = 24 * 60 * 60 * 1000;
@@ -58,28 +58,6 @@ export interface ClassifyInput {
   /** Skip the model when a fresh classification for the same body hash is already stored. */
   reuse?: boolean;
   maxAgeMs?: number;
-}
-
-export interface ClassificationFailure {
-  /** Job outcome this failure maps to: timeouts are retryable, the rest are not. */
-  status: "failed" | "expired";
-  reason: string;
-  sessionId?: string;
-}
-
-/** Raised when a classification could not be produced; carries the job outcome it maps to. */
-export class ClassificationError extends Error {
-  readonly status: "failed" | "expired";
-  readonly reason: string;
-  readonly sessionId: string | undefined;
-
-  constructor(failure: ClassificationFailure, message: string) {
-    super(message);
-    this.name = "ClassificationError";
-    this.status = failure.status;
-    this.reason = failure.reason;
-    this.sessionId = failure.sessionId;
-  }
 }
 
 /** Keep only the labels the agent is allowed to use and that reach the confidence bar. */
@@ -150,7 +128,9 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
     }
   }
 
-  const session = await deps.runtime.createSession({
+  const { value: result, sessionId } = await runContractSession(deps, {
+    db: input.db,
+    jobId: input.jobId,
     title: `Classify issue #${facts.number} — ${facts.repo}`,
     agent: deps.agent,
     directory: input.directory,
@@ -162,70 +142,24 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
       number: facts.number,
     },
     permissions: readOnlyPermissions(),
-    model: deps.model,
+    ...(deps.model ? { model: deps.model } : {}),
+    timeoutMs: deps.timeoutMs,
+    prompt: buildTriagePrompt({
+      repo: facts.repo,
+      number: facts.number,
+      title: facts.title,
+      body: facts.body,
+      author: facts.author,
+      authorAssociation: facts.authorAssociation,
+      commentCount: facts.commentCount,
+      allowedLabels: input.allowedLabels,
+      currentLabels: facts.currentLabels,
+      minConfidence: input.minConfidence,
+    }),
+    retryPrompt: TRIAGE_RETRY_PROMPT,
+    schema: triageResult,
   });
-  const sessionId = session.id;
-  appendJobEvent(input.db, input.jobId, "session-created", sessionId, now());
 
-  if (!(await deps.runtime.ensureLocationActive(input.directory))) {
-    throw new ClassificationError(
-      { status: "failed", reason: "guard-not-active", sessionId },
-      `guard hooks are not active in ${input.directory}`,
-    );
-  }
-  appendJobEvent(input.db, input.jobId, "guard-active", undefined, now());
-
-  const prompt = buildTriagePrompt({
-    repo: facts.repo,
-    number: facts.number,
-    title: facts.title,
-    body: facts.body,
-    author: facts.author,
-    authorAssociation: facts.authorAssociation,
-    commentCount: facts.commentCount,
-    allowedLabels: input.allowedLabels,
-    currentLabels: facts.currentLabels,
-    minConfidence: input.minConfidence,
-  });
-  await deps.runtime.prompt(sessionId, prompt);
-  appendJobEvent(input.db, input.jobId, "prompted", undefined, now());
-
-  const waitForAnswer = async (timeoutMs: number, stage: "initial" | "retry") => {
-    if ((await deps.runtime.wait(sessionId, { timeoutMs })) === "timeout") {
-      await deps.runtime.interrupt(sessionId);
-      throw new ClassificationError(
-        {
-          status: "expired",
-          reason: stage === "retry" ? "session-timeout-retry" : "session-timeout",
-          sessionId,
-        },
-        `the classification session timed out (${stage})`,
-      );
-    }
-    appendJobEvent(input.db, input.jobId, "idle", undefined, now());
-  };
-
-  await waitForAnswer(deps.timeoutMs, "initial");
-
-  let parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "", triageResult);
-  if (!parsed.ok) {
-    deps.logger.warn("classification output did not match the contract; asking once more", {
-      errors: parsed.errors,
-      issue: facts.number,
-    });
-    const previous = deps.runtime.lastAssistantMessageId(sessionId);
-    await deps.runtime.prompt(sessionId, TRIAGE_RETRY_PROMPT(parsed.errors));
-    await waitForAnswer(Math.min(deps.timeoutMs, 5 * 60 * 1000), "retry");
-    parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "", triageResult);
-    if (!parsed.ok) {
-      throw new ClassificationError(
-        { status: "failed", reason: "invalid-output", sessionId },
-        `classification output stayed invalid: ${parsed.errors.slice(0, 3).join("; ")}`,
-      );
-    }
-  }
-
-  const result = parsed.value!;
   const { accepted, rejected } = selectLabels(
     result.labels,
     new Set(input.allowedLabels.map((label) => label.name)),

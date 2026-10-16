@@ -11,7 +11,7 @@ export interface RouteRequest {
 
 export type RouteResult =
   | {
-      kind: "review" | "triage";
+      kind: "review" | "triage" | "ready";
       repo: string;
       targetNumber: number;
       headSha: string | null;
@@ -118,6 +118,41 @@ function routeReview(payload: Record<string, unknown>, action: string, repo: str
   };
 }
 
+/**
+ * The `ready` label is a maintainer's authorisation to work on an issue (design §8.1). Who applied
+ * it is checked inside the job against the repository's real permissions — a webhook payload names
+ * the labeler but does not say what rights they hold, and payload fields are attacker-controlled.
+ */
+function routeReady(payload: Record<string, unknown>, action: string, repo: string, config: Config): RouteResult | null {
+  if (action !== "labeled") return null;
+
+  const repoConfig = config.repos[repo];
+  if (!repoConfig) return { kind: "none", reason: `repo-not-configured:${repo}` };
+
+  const label = (payload.label as Record<string, any> | undefined)?.name;
+  if (typeof label !== "string" || label !== repoConfig.ready.label) {
+    return { kind: "none", reason: `label-not-ready:${label ?? "none"}` };
+  }
+
+  const issue = payload.issue as Record<string, any> | undefined;
+  if (!issue || typeof issue.number !== "number") return { kind: "none", reason: "no-issue-facts" };
+  if (issue.pull_request !== undefined && issue.pull_request !== null) {
+    return { kind: "none", reason: "issue-is-pull-request" };
+  }
+
+  return {
+    kind: "ready",
+    repo,
+    targetNumber: issue.number,
+    headSha: null,
+    // A new hash means the issue changed, i.e. the earlier authorisation no longer describes this
+    // text and re-labelling should produce a fresh piece of work.
+    dedupeKey: `ready:${repo}#${issue.number}@${issueBodyHash(String(issue.title ?? ""), String(issue.body ?? ""))}`,
+    priority: KIND_PRIORITY.ready ?? 30,
+    reason: `labeled:${repoConfig.ready.label}`,
+  };
+}
+
 function routeTriage(payload: Record<string, unknown>, action: string, repo: string, config: Config): RouteResult {
   const repoConfig = config.repos[repo];
   if (!repoConfig || !repoConfig.triage.enabled) {
@@ -160,5 +195,8 @@ export function route(request: RouteRequest): RouteResult {
   if (isBotSender(payload)) return { kind: "none", reason: "sender-is-bot" };
   if (!action) return { kind: "none", reason: "no-action" };
 
-  return event === "pull_request" ? routeReview(payload, action, repo, config) : routeTriage(payload, action, repo, config);
+  if (event === "pull_request") return routeReview(payload, action, repo, config);
+
+  const ready = routeReady(payload, action, repo, config);
+  return ready ?? routeTriage(payload, action, repo, config);
 }

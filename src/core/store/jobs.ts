@@ -5,9 +5,9 @@ export type DeliveryOutcome = "accepted" | "duplicate" | "ignored" | "dropped" |
 
 /** Higher value wins when the queue is over its limit (design §9.5). */
 export const KIND_PRIORITY: Readonly<Record<string, number>> = {
-  implement: 30,
+  /** `ready` covers the whole authorised-issue flow; reply vs implement is decided inside it. */
+  ready: 30,
   review: 20,
-  reply: 15,
   triage: 10,
   unknown: 0,
 };

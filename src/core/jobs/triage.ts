@@ -15,7 +15,8 @@ import { issueBodyHash } from "../router/route.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
-import { ClassificationError, classifyIssue } from "./classify.ts";
+import { classifyIssue } from "./classify.ts";
+import { ContractSessionError } from "./session-run.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 
 /** Stable per-repository directory for text-only sessions (see core/workspace/scratch.ts). */
@@ -129,7 +130,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
         },
       );
     } catch (error) {
-      if (error instanceof ClassificationError) {
+      if (error instanceof ContractSessionError) {
         return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
       }
       throw error;

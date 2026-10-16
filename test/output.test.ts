@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../src/core/github/diff.ts";
-import { extractFencedBlocks, parseContract } from "../src/core/output/parse.ts";
+import { extractFencedBlocks, extractJsonObjects, parseContract } from "../src/core/output/parse.ts";
 import { reviewResult, severityAtLeast } from "../src/core/output/schema.ts";
 
 const PATCH = [
@@ -103,8 +103,33 @@ describe("output contract parsing", () => {
     expect(parseContract(text, reviewResult).ok).toBe(true);
   });
 
+  test("accepts a bare JSON object when the agent forgot the fence", () => {
+    // Observed live: the answer was correct but unfenced, and the job failed on formatting alone.
+    const text = 'Here is the answer:\n{\n  "summary": "s",\n  "verdict": "ok",\n  "comments": []\n}\nHope it helps.';
+    const result = parseContract(text, reviewResult);
+    expect(result.ok).toBe(true);
+    expect(result.value?.summary).toBe("s");
+  });
+
+  test("bare-object scanning respects braces inside strings and picks the last valid object", () => {
+    const text = [
+      'first attempt {"summary": "text with } inside", "verdict": "ok", "comments": []}',
+      'final answer {"summary": "real", "verdict": "blocking", "comments": []}',
+    ].join("\n");
+    const result = parseContract(text, reviewResult);
+    expect(result.value?.summary).toBe("real");
+  });
+
+  test("extractJsonObjects stops at an unterminated object instead of guessing", () => {
+    expect(extractJsonObjects('prefix {"summary": "unterminated')).toEqual([]);
+    expect(extractJsonObjects('{"a": {"b": 1}} trailing')).toEqual(['{"a": {"b": 1}}']);
+  });
+
   test("fails closed with a reason when nothing matches", () => {
-    expect(parseContract("no json here", reviewResult)).toMatchObject({ ok: false, errors: ["no fenced json block found"] });
+    expect(parseContract("no json here", reviewResult)).toMatchObject({
+      ok: false,
+      errors: ["no fenced json block and no JSON object found"],
+    });
     const bad = '```json\n{"summary":42}\n```';
     const result = parseContract(bad, reviewResult);
     expect(result.ok).toBe(false);

@@ -130,3 +130,41 @@ export async function createIssueComment(
 export function hasCommentMarker(comments: readonly IssueComment[], marker: string): boolean {
   return comments.some((comment) => typeof comment.body === "string" && comment.body.includes(marker));
 }
+
+export interface RepoInfo {
+  defaultBranch: string;
+  private: boolean;
+}
+
+export async function getRepoDefaultBranch(client: GitHubClient, repo: string): Promise<string> {
+  const { owner, name } = parseRepo(repo);
+  const raw = await client.request<Record<string, any>>("GET", `/repos/${owner}/${name}`);
+  return String(raw.default_branch ?? "main");
+}
+
+export type RepoPermission = "admin" | "write" | "read" | "none";
+
+/**
+ * What rights does this account actually hold in this repository? This is the authoritative form of
+ * "is this person allowed to authorise work": webhook payloads name the actor but never state their
+ * association with the repository, and payload fields are attacker-controlled anyway (design §8.1).
+ * A non-collaborator answers 404, which simply means "none".
+ */
+export async function getCollaboratorPermission(
+  client: GitHubClient,
+  repo: string,
+  login: string,
+): Promise<RepoPermission> {
+  const { owner, name } = parseRepo(repo);
+  try {
+    const raw = await client.request<Record<string, any>>(
+      "GET",
+      `/repos/${owner}/${name}/collaborators/${encodeURIComponent(login)}/permission`,
+    );
+    const permission = String(raw.permission ?? "none");
+    return permission === "admin" || permission === "write" || permission === "read" ? permission : "none";
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return "none";
+    throw error;
+  }
+}

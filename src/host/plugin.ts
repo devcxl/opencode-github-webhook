@@ -3,6 +3,7 @@ import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core
 import { createGitHubClient } from "../core/github/client.ts";
 import { createWriteQueue } from "../core/github/writeQueue.ts";
 import { createReviewHandler } from "../core/jobs/review.ts";
+import { createReadyHandler } from "../core/jobs/ready.ts";
 import { createTriageHandler } from "../core/jobs/triage.ts";
 import type { JobHandler } from "../core/jobs/types.ts";
 import { createLogger } from "../core/log.ts";
@@ -10,7 +11,7 @@ import { createTextCollector } from "../core/session/text-collector.ts";
 import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../core/state.ts";
 import { openDatabase } from "../core/store/db.ts";
 import { prepareScratchDir, scratchPath } from "../core/workspace/scratch.ts";
-import { provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
+import { provisionBaseWorkspace, provisionWorkspace, removeWorkspace } from "../core/workspace/provision.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReceiver } from "./receiver.ts";
 import { registerControlPlane } from "./rpc.ts";
@@ -80,6 +81,17 @@ export default Plugin.define({
             logger,
           }),
         remove: (workspace, removeLogger) => removeWorkspace(workspace, removeLogger),
+      }),
+      ready: createReadyHandler({
+        config,
+        github,
+        writes,
+        runtime,
+        scratchDir: ({ repo }) =>
+          prepareScratchDir(scratchPath(scratchRoot, repo), `Scratch directory for opencode-github-webhook triage sessions of ${repo}.`),
+        provisionBase: ({ repo, baseRef, jobId }) =>
+          provisionBaseWorkspace({ repo, baseRef, jobId, token, worktreesRoot, logger }),
+        removeWorkspace: (workspace, cleanupLogger) => removeWorkspace(workspace, cleanupLogger),
       }),
       triage: createTriageHandler({
         config,

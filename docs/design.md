@@ -432,7 +432,8 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 ## 10. 可观测性与可回滚
 
 - **结构化日志**（JSON 单行）：`{ts, level, delivery_id, event, action, repo, target, job_id, kind, session_id, phase, outcome, error}`；token/secret 全局脱敏。
-- **RPC 控制面**（`ctx.rpc.register`，走 opencode 自己的鉴权，无需另开端口）：`status`（队列深度、运行中、最近失败、当日预算）、`pause` / `resume`、`retry(jobID)`、`dryRun(bool)`。调用即 `POST /api/rpc/ghw/<method>`。
+- **RPC 控制面**（`ctx.rpc.register`，走 opencode 自己的鉴权，无需另开端口）：`status`（队列深度、运行中、最近失败、当日预算）、`pause` / `resume`、`retry(jobID)`。调用即 `POST /api/rpc/ghw/<method>`。
+  > 注：`dryRun` **不在**控制面里，它是配置文件的键，插件只在 `setup` 时读一次 ⇒ 改它必须重启 opencode。这条更正是机器人在 issue #4 上答复时发现的（文档原先列了 `dryRun(bool)`，实现里并没有）。
 - **`job_events`**：每任务的阶段时间线（`received → routed → workspace_ready → session_created → guard_active → prompted → waited → parsed → published → cleaned`），失败时一眼看出停在哪一步。
 - **`dryRun` 默认 true**：首次接入任何仓库时所有写动作只记日志；确认输出质量后再关闭 —— 这是"可回滚"的主要手段（改一个布尔值）。
 - **人工可介入**：会话在 opencode 里可见（`title` 人类可读、`metadata` 带 trace），TUI 里可直接 interrupt；RPC `pause` 可整体停摆。

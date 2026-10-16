@@ -42,6 +42,25 @@ export const triageResult = z.object({
 export type TriageResult = z.infer<typeof triageResult>;
 export type TriageLabel = z.infer<typeof triageLabels>[number];
 
+/**
+ * The contract for work done on an authorised issue (design §5.3): the reply path and (later) the
+ * implement path answer with the same shape, so the publishing code stays uniform.
+ */
+export const workResult = z.object({
+  outcome: z.enum(["implemented", "answered", "needs_info", "refused"]),
+  branch: z.string().max(200).nullable().default(null),
+  summary: z.string().min(1).max(8000),
+  answer: z.string().max(8000).nullable().default(null),
+  // Models write `null` for "no blockers"; accept it rather than failing an otherwise good answer.
+  blockers: z
+    .array(z.string().max(500))
+    .max(10)
+    .nullish()
+    .transform((value) => value ?? []),
+});
+
+export type WorkResult = z.infer<typeof workResult>;
+
 const SEVERITY_ORDER: readonly string[] = ["nit", "minor", "major", "blocking"];
 
 export function severityAtLeast(severity: string, minimum: string): boolean {

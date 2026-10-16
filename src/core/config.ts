@@ -17,6 +17,8 @@ const repoConfig = z.object({
   /** Verification command for implement jobs (design §7 W3). */
   testCommand: z.string().optional(),
   allowForks: z.boolean().default(false),
+  /** Branch that `ready` work starts from; defaults to the repository's default branch. */
+  baseBranch: z.string().optional(),
   review: z
     .object({
       enabled: z.boolean().default(true),
@@ -45,7 +47,13 @@ const repoConfig = z.object({
   ready: z
     .object({
       label: z.string().default("ready"),
-      allowedAssociations: z.array(z.string()).default(["OWNER", "MEMBER", "COLLABORATOR"]),
+      /**
+       * Who may authorise work: the actor who applied the label must have one of these repository
+       * permissions. Webhook payloads carry the labeler's login but not their association, so the
+       * check is an authoritative permission query at job time (design §8.1).
+       */
+      allowedPermissions: z.array(z.enum(["admin", "write", "read", "none"])).default(["admin", "write"]),
+      /** Explicit allowlist that bypasses the permission query (for bots or service accounts). */
       allowedUsers: z.array(z.string()).default([]),
       implement: z
         .object({

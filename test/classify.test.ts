@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
-  ClassificationError,
   classifyIssue,
   selectLabels,
   storedClassification,
   type ClassifyDeps,
   type IssueFacts,
 } from "../src/core/jobs/classify.ts";
+import { ContractSessionError } from "../src/core/jobs/session-run.ts";
 import { createLogger } from "../src/core/log.ts";
 import { issueBodyHash } from "../src/core/router/route.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
@@ -165,7 +165,7 @@ describe("classifyIssue", () => {
     const db = openDatabase(tempDbPath());
 
     const failure = await run(db).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(ClassificationError);
+    expect(failure).toBeInstanceOf(ContractSessionError);
     expect(failure).toMatchObject({ status: "failed", reason: "invalid-output", sessionId: "ses_classify_1" });
     // Nothing was persisted for an unusable answer.
     expect(getIssueState(db, FACTS.repo, FACTS.number)).toBeNull();

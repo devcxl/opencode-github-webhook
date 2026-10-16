@@ -32,6 +32,27 @@ export interface Workspace {
   truncated: boolean;
 }
 
+export interface BaseWorkspaceRequest {
+  repo: string;
+  baseRef: string;
+  jobId: string;
+  /** When set, the worktree gets a new branch at the base tip; otherwise it is detached(read-only). */
+  createBranch?: string;
+  localPath?: string;
+  remoteUrl?: string;
+  token: string;
+  worktreesRoot: string;
+  logger: Logger;
+  timeoutMs?: number;
+}
+
+export interface BaseWorkspace {
+  path: string;
+  sourceRepo: string;
+  baseSha: string;
+  branch: string | null;
+}
+
 function cacheRepoDir(worktreesRoot: string, repo: string): string {
   const { owner, name } = parseRepo(repo);
   return join(dirname(worktreesRoot), "repos", `${owner}__${name}.git`);
@@ -41,63 +62,134 @@ function defaultRemoteUrl(repo: string): string {
   return `https://github.com/${repo}.git`;
 }
 
+function workspacePathFor(worktreesRoot: string, repo: string, jobId: string): string {
+  return join(worktreesRoot, repo.replace("/", "__"), jobId);
+}
+
+interface GitBase {
+  token: string;
+  logger: Logger;
+  timeoutMs?: number;
+}
+
+/** Local clone when configured, otherwise a bare cache clone created on first use. */
+async function ensureSourceRepo(input: {
+  repo: string;
+  localPath?: string;
+  remoteUrl: string;
+  sourceRepo: string;
+  git: GitBase;
+}): Promise<void> {
+  const { localPath, sourceRepo, git } = input;
+  if (localPath) {
+    await runGitOrThrow(["rev-parse", "--git-dir"], { ...git, cwd: sourceRepo });
+    return;
+  }
+
+  await mkdir(dirname(sourceRepo), { recursive: true });
+  const exists = await runGitOrThrow(["rev-parse", "--git-dir"], { ...git, cwd: sourceRepo }).then(
+    () => true,
+    () => false,
+  );
+  if (!exists) {
+    git.logger.info("cloning repository cache", { repo: input.repo, sourceRepo });
+    await runGitOrThrow(["clone", "--bare", "--filter=blob:none", input.remoteUrl, sourceRepo], {
+      ...git,
+      cwd: dirname(sourceRepo),
+    });
+  }
+}
+
 /**
- * One git worktree per job (ADR 0003). The pull request head is fetched through the
- * `refs/pull/<n>/head` ref so forks and same-repo branches are handled the same way.
+ * Fetching by URL keeps working even when the local clone has no usable `origin` remote, and the
+ * Pull Request ref works for fork and same-repo branches alike.
+ */
+async function fetchRefs(input: { sourceRepo: string; remoteUrl: string; refspecs: string[]; git: GitBase }): Promise<void> {
+  await runGitOrThrow(["fetch", "--no-tags", "--prune", input.remoteUrl, ...input.refspecs], {
+    ...input.git,
+    cwd: input.sourceRepo,
+  });
+}
+
+async function addWorktree(input: {
+  sourceRepo: string;
+  workspacePath: string;
+  revision: string;
+  createBranch?: string;
+  git: GitBase;
+}): Promise<void> {
+  await rm(input.workspacePath, { recursive: true, force: true });
+  await mkdir(dirname(input.workspacePath), { recursive: true });
+
+  const args = input.createBranch
+    ? ["worktree", "add", "-b", input.createBranch, input.workspacePath, input.revision]
+    : ["worktree", "add", "--detach", input.workspacePath, input.revision];
+  await runGitOrThrow(args, { ...input.git, cwd: input.sourceRepo });
+}
+
+/**
+ * A worktree at the tip of a base branch, used by jobs that need the repository to think or work
+ * with: `ready` replies read the code before answering, and (later) implement jobs branch from it
+ * (design §7). Without `createBranch` the checkout is detached, i.e. read-only by intent.
+ */
+export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Promise<BaseWorkspace> {
+  const { repo, baseRef, jobId, token, worktreesRoot, logger } = request;
+  const git: GitBase = { token, logger, timeoutMs: request.timeoutMs };
+  const sourceRepo = request.localPath ?? cacheRepoDir(worktreesRoot, repo);
+  const remoteUrl = request.remoteUrl ?? defaultRemoteUrl(repo);
+  const workspacePath = workspacePathFor(worktreesRoot, repo, jobId);
+
+  await ensureSourceRepo({ repo, localPath: request.localPath, remoteUrl, sourceRepo, git });
+  await fetchRefs({
+    sourceRepo,
+    remoteUrl,
+    refspecs: [`+refs/heads/${baseRef}:refs/ghw/base/${baseRef}`],
+    git,
+  });
+
+  await addWorktree({
+    sourceRepo,
+    workspacePath,
+    revision: `refs/ghw/base/${baseRef}`,
+    ...(request.createBranch ? { createBranch: request.createBranch } : {}),
+    git,
+  });
+
+  const baseSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...git, cwd: workspacePath })).stdout.trim();
+  logger.info("base workspace ready", { repo, baseRef, path: workspacePath, branch: request.createBranch ?? null });
+
+  return { path: workspacePath, sourceRepo, baseSha, branch: request.createBranch ?? null };
+}
+
+/**
+ * One git worktree per job (ADR 0003), checked out at the pull request head.
  */
 export async function provisionWorkspace(request: WorkspaceRequest): Promise<Workspace> {
   const { repo, prNumber, baseRef, jobId, token, worktreesRoot, logger } = request;
-  const base = { token, logger, timeoutMs: request.timeoutMs };
+  const git: GitBase = { token, logger, timeoutMs: request.timeoutMs };
   const sourceRepo = request.localPath ?? cacheRepoDir(worktreesRoot, repo);
   const remoteUrl = request.remoteUrl ?? defaultRemoteUrl(repo);
-  const workspacePath = join(worktreesRoot, repo.replace("/", "__"), jobId);
+  const workspacePath = workspacePathFor(worktreesRoot, repo, jobId);
 
-  if (request.localPath) {
-    await runGitOrThrow(["rev-parse", "--git-dir"], { ...base, cwd: sourceRepo });
-  } else {
-    await mkdir(dirname(sourceRepo), { recursive: true });
-    const exists = await runGitOrThrow(["rev-parse", "--git-dir"], { ...base, cwd: sourceRepo }).then(
-      () => true,
-      () => false,
-    );
-    if (!exists) {
-      logger.info("cloning repository cache", { repo, sourceRepo });
-      await runGitOrThrow(["clone", "--bare", "--filter=blob:none", remoteUrl, sourceRepo], {
-        ...base,
-        cwd: dirname(sourceRepo),
-      });
-    }
-  }
-
-  // Fetching by URL keeps working even when the local clone has no usable `origin` remote.
-  await runGitOrThrow(
-    [
-      "fetch",
-      "--no-tags",
-      "--prune",
-      remoteUrl,
-      `+refs/pull/${prNumber}/head:refs/ghw/pull/${prNumber}`,
-      `+refs/heads/${baseRef}:refs/ghw/base/${baseRef}`,
-    ],
-    { ...base, cwd: sourceRepo },
-  );
-
-  await rm(workspacePath, { recursive: true, force: true });
-  await mkdir(dirname(workspacePath), { recursive: true });
-  await runGitOrThrow(["worktree", "add", "--detach", workspacePath, `refs/ghw/pull/${prNumber}`], {
-    ...base,
-    cwd: sourceRepo,
+  await ensureSourceRepo({ repo, localPath: request.localPath, remoteUrl, sourceRepo, git });
+  await fetchRefs({
+    sourceRepo,
+    remoteUrl,
+    refspecs: [`+refs/pull/${prNumber}/head:refs/ghw/pull/${prNumber}`, `+refs/heads/${baseRef}:refs/ghw/base/${baseRef}`],
+    git,
   });
 
-  const headSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...base, cwd: workspacePath })).stdout.trim();
+  await addWorktree({ sourceRepo, workspacePath, revision: `refs/ghw/pull/${prNumber}`, git });
+
+  const headSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...git, cwd: workspacePath })).stdout.trim();
   const baseSha = (
-    await runGitOrThrow(["merge-base", `refs/ghw/base/${baseRef}`, "HEAD"], { ...base, cwd: workspacePath })
+    await runGitOrThrow(["merge-base", `refs/ghw/base/${baseRef}`, "HEAD"], { ...git, cwd: workspacePath })
   ).stdout.trim();
 
-  const diff = (await runGitOrThrow(["diff", "--no-color", baseSha, headSha], { ...base, cwd: workspacePath }))
+  const diff = (await runGitOrThrow(["diff", "--no-color", baseSha, headSha], { ...git, cwd: workspacePath }))
     .stdout;
   const nameStatus = (
-    await runGitOrThrow(["diff", "--name-status", baseSha, headSha], { ...base, cwd: workspacePath })
+    await runGitOrThrow(["diff", "--name-status", baseSha, headSha], { ...git, cwd: workspacePath })
   ).stdout;
 
   const lines = diff.split("\n");
@@ -128,10 +220,14 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
 }
 
 /**
- * Drop the worktree. The `refs/ghw/*` refs stay behind on purpose: they are a few lightweight
- * pointers per pull request and keeping them makes a re-run cheap (see docs/design.md §7).
+ * Drop a worktree (either flavour). The `refs/ghw/*` refs stay behind on purpose: they are a few
+ * lightweight pointers per pull request and keeping them makes a re-run cheap (see docs/design.md §7).
  */
-export async function removeWorkspace(workspace: Workspace, logger: Logger, timeoutMs?: number): Promise<void> {
+export async function removeWorkspace(
+  workspace: { path: string; sourceRepo: string },
+  logger: Logger,
+  timeoutMs?: number,
+): Promise<void> {
   try {
     await runGitOrThrow(["worktree", "remove", "--force", workspace.path], {
       cwd: workspace.sourceRepo,
@@ -144,8 +240,6 @@ export async function removeWorkspace(workspace: Workspace, logger: Logger, time
       error: (error as Error).message,
     });
     await rm(workspace.path, { recursive: true, force: true });
-    await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, logger, timeoutMs }).catch(
-      () => undefined,
-    );
+    await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, logger, timeoutMs }).catch(() => undefined);
   }
 }

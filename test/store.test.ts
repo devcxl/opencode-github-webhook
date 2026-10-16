@@ -73,7 +73,7 @@ describe("store: deliveries and queue", () => {
   test("claims the highest priority job first and never twice", () => {
     const db = freshDb();
     handleDelivery(db, delivery({ deliveryId: "low", dedupeKey: "k-low", kind: "triage" }));
-    handleDelivery(db, delivery({ deliveryId: "high", dedupeKey: "k-high", kind: "implement" }));
+    handleDelivery(db, delivery({ deliveryId: "high", dedupeKey: "k-high", kind: "ready" }));
     const first = claimNextJob(db);
     const second = claimNextJob(db);
     expect(first?.id).toBe("high");
