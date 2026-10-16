@@ -67,6 +67,9 @@ export function createForwardChannel(options: {
   secret: string;
   token: string;
   now?: () => number;
+  /** Reconnect backoff after an abnormal disconnect (tests use milliseconds). */
+  reconnectBaseMs?: number;
+  reconnectMaxMs?: number;
 }): ForwardChannel {
   const { config, db, logger, github, secret, token } = options;
   const now = options.now ?? Date.now;
@@ -88,7 +91,13 @@ export function createForwardChannel(options: {
   );
   /** One live connection per repository, with the delivery handler bound to that hook's identity. */
   const live = new Map<string, { socket: WebSocket; hookId: number; deliver: DeliveryHandler }>();
+  /** The hook we created per repository: a reconnect dials it again, it is not rebuilt. */
+  const knownHooks = new Map<string, { hookId: number; wsUrl: string }>();
+  const reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const disconnects = new Map<string, number>();
   let stopping = false;
+  const reconnectBaseMs = options.reconnectBaseMs ?? 5_000;
+  const reconnectMaxMs = options.reconnectMaxMs ?? 60_000;
 
   const report = (repo: string): ChannelReport => reports.get(repo)!;
 
@@ -247,36 +256,106 @@ export function createForwardChannel(options: {
       }
       state.hookId = hookId;
 
-      const socket = new WebSocket(wsUrl, { headers: { authorization: token } });
-      live.set(repo, { socket, hookId, deliver: deliveryFor(hookId) });
+      knownHooks.set(repo, { hookId, wsUrl });
+      dial(repo, hookId, wsUrl, true);
+    } catch (error) {
+      const message = (error as Error).message;
+      state.lastError = message;
+      // 403 is the forwarding preview declining to install a hook for this account or token scope:
+      // retrying cannot succeed, so the repo stays "unavailable" until the operator fixes it.
+      if (/\bfailed with 403\b/.test(message)) {
+        state.state = "unavailable";
+        logger.error("forward channel is not available for this repository", {
+          repo,
+          error,
+          hint: "the token needs webhook write access (repo scope, or Webhooks: Read and write)",
+        });
+        return;
+      }
+      state.state = "degraded";
+      logger.error("forward channel could not be established", { repo, error });
+    }
+  }
 
-      socket.onopen = () => {
-        // Connect first, activate second: events delivered before the socket is up would be lost.
-        void activateHook(repo, hookId)
-          .then(() => {
-            state.state = "connected";
-            state.lastError = null;
-            logger.info("forward channel connected", { repo, hookId, events: config.forward.events });
-          })
-          .catch((error) => {
-            state.lastError = "activation failed";
-            logger.error("forward channel could not activate its hook", { repo, hookId, error });
-          });
-      };
-      socket.onmessage = (event) => handleFrame(repo, event.data as string | Uint8Array);
-      socket.onerror = (event) => {
-        logger.warn("forward channel socket error", { repo, hookId, event: String(event) });
-      };
-      socket.onclose = (event) => {
-        live.delete(repo);
-        state.state = "stopped";
-        logger.warn("forward channel closed", { repo, hookId, code: event.code, reason: event.reason });
-      };
+  /**
+   * Dial the hook's WebSocket. `activate` is only true for a fresh hook: a reconnect just needs the
+   * stream back, and the hook is already active.
+   */
+  function dial(repo: string, hookId: number, wsUrl: string, activate: boolean): void {
+    const state = report(repo);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsUrl, { headers: { authorization: token } });
     } catch (error) {
       state.state = "degraded";
       state.lastError = (error as Error).message;
-      logger.error("forward channel could not be established", { repo, error });
+      logger.error("forward channel could not dial its dev webhook", { repo, hookId, error });
+      scheduleReconnect(repo, null, "dial failed");
+      return;
     }
+    live.set(repo, { socket, hookId, deliver: deliveryFor(hookId) });
+
+    socket.onopen = () => {
+      disconnects.delete(repo);
+      state.lastError = null;
+      if (!activate) {
+        state.state = "connected";
+        logger.info("forward channel reconnected", { repo, hookId });
+        return;
+      }
+      // Connect first, activate second: events delivered before the socket is up would be lost.
+      void activateHook(repo, hookId)
+        .then(() => {
+          state.state = "connected";
+          state.lastError = null;
+          logger.info("forward channel connected", { repo, hookId, events: config.forward.events });
+        })
+        .catch((error) => {
+          state.lastError = "activation failed";
+          logger.error("forward channel could not activate its hook", { repo, hookId, error });
+        });
+    };
+    socket.onmessage = (event) => handleFrame(repo, event.data as string | Uint8Array);
+    socket.onerror = (event) => {
+      logger.warn("forward channel socket error", { repo, hookId, event: String(event) });
+    };
+    socket.onclose = (event) => {
+      live.delete(repo);
+      if (stopping || event.code === 1000) {
+        state.state = "stopped";
+        logger.info("forward channel closed", { repo, hookId, code: event.code });
+        return;
+      }
+      scheduleReconnect(repo, event.code, event.reason);
+    };
+  }
+
+  /**
+   * Re-dial after an abnormal disconnect with exponential backoff, capped. The hook is not rebuilt:
+   * its WebSocket endpoint survives a dropped connection, and rebuilding would churn the hook on
+   * every network blip. If the endpoint really is gone the repo stays `degraded` and visible.
+   */
+  function scheduleReconnect(repo: string, code: number | null, reason: string): void {
+    if (stopping) return;
+    const attempt = (disconnects.get(repo) ?? 0) + 1;
+    disconnects.set(repo, attempt);
+    const delay = Math.min(reconnectBaseMs * 2 ** (attempt - 1), reconnectMaxMs);
+    const state = report(repo);
+    state.state = "degraded";
+    logger.warn("forward channel disconnected; will reconnect", {
+      repo,
+      code,
+      reason,
+      attempt,
+      retryInMs: delay,
+    });
+    const timer = setTimeout(() => {
+      reconnectTimers.delete(repo);
+      const known = knownHooks.get(repo);
+      if (stopping || !known) return;
+      dial(repo, known.hookId, known.wsUrl, false);
+    }, delay);
+    reconnectTimers.set(repo, timer);
   }
 
   return {
@@ -295,6 +374,10 @@ export function createForwardChannel(options: {
 
     async stop() {
       stopping = true;
+      for (const [repo, timer] of [...reconnectTimers.entries()]) {
+        clearTimeout(timer);
+        reconnectTimers.delete(repo);
+      }
       for (const [repo, connection] of [...live.entries()]) {
         live.delete(repo);
         try {

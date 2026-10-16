@@ -229,7 +229,17 @@ export default Plugin.define({
     reconciler.start();
     channel.start();
 
-    const control = await registerControlPlane({ ctx, db, logger, receiver, loop, config, configPath, dbPath });
+    const control = await registerControlPlane({
+      ctx,
+      db,
+      logger,
+      receiver,
+      loop,
+      config,
+      configPath,
+      dbPath,
+      channel,
+    });
 
     logger.info("github-webhook ready", {
       directory,

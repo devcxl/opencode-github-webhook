@@ -5,6 +5,7 @@ import type { Config } from "../core/config.ts";
 import type { Logger } from "../core/log.ts";
 import { budgetDay, budgetSummary } from "../core/store/budget.ts";
 import { countByStatus, countQueued, listJobs, requeueJob } from "../core/store/jobs.ts";
+import type { ForwardChannel } from "./forward-channel.ts";
 import { guardLocations, guardSnapshot } from "./guard-registry.ts";
 import type { WorkerLoop } from "./loop.ts";
 import type { Receiver } from "./receiver.ts";
@@ -35,6 +36,19 @@ const statusOutput = z.object({
       attempts: z.number(),
       reason: z.string().nullable(),
       createdAt: z.number(),
+    }),
+  ),
+  /** The forward channel: one report per configured repository (ADR 0004). */
+  channel: z.array(
+    z.object({
+      repo: z.string(),
+      hookId: z.number().nullable(),
+      state: z.string(),
+      received: z.number(),
+      lastEvent: z.string().nullable(),
+      lastEventAt: z.number().nullable(),
+      lastError: z.string().nullable(),
+      staleDeleted: z.number(),
     }),
   ),
   guard: z.object({
@@ -85,6 +99,7 @@ export async function registerControlPlane(options: {
   config: Config;
   configPath: string;
   dbPath: string;
+  channel?: ForwardChannel;
   now?: () => number;
 }): Promise<{ dispose: () => Promise<void> } | null> {
   const { ctx, db, logger, receiver, loop, config, configPath, dbPath } = options;
@@ -113,6 +128,7 @@ export async function registerControlPlane(options: {
           reason: job.reason,
           createdAt: job.createdAt,
         })),
+        channel: options.channel?.status() ?? [],
         guard: { locations: guardLocations(), ...guardSnapshot() },
         budget: budgetSummary(db, budgetDay(now())),
       }),

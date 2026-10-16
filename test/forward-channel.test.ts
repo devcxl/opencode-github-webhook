@@ -44,7 +44,7 @@ interface Step {
 function startWebhookServer() {
   const steps: Step[] = [];
   const receipts: { Status: number; Body: string }[] = [];
-  const sockets: { send(data: string): void }[] = [];
+  const sockets: { send(data: string): void; close(code?: number, reason?: string): void; terminate(): void }[] = [];
   // Authorization arrives on the handshake request, which the runtime handles just before `open`.
   const pendingAuth: string[] = [];
   const server = Bun.serve({
@@ -73,7 +73,9 @@ function startWebhookServer() {
     receipts,
     send: (frame: ForwardFrame) => sockets.forEach((socket) => socket.send(JSON.stringify(frame))),
     /** Drop the connection the way a network failure does, so the client sees an abnormal close. */
-    kill: () => server.stop(true),
+    drop: () => sockets.forEach((socket) => socket.terminate()),
+    /** A polite server-side close: the channel must not fight it. */
+    closeClean: () => sockets.forEach((socket) => socket.close(1000, "done")),
     close: () => server.stop(true),
     connections: () => sockets.length,
   };
@@ -96,6 +98,8 @@ function setup(
   overrides: Record<string, unknown> = {},
   hooks: { id: number; config: { url: string } }[] | Error = [],
   deleteFailures: number = 0,
+  hookStatus: number = 200,
+  now: () => number = Date.now,
 ) {
   const existingHooks = hooks;
   const lines: { level: string; msg: string }[] = [];
@@ -120,6 +124,7 @@ function setup(
       calls.push({ method, path, ...(body ? { body } : {}) });
       if (method === "POST" && path.endsWith("/hooks")) {
         server.steps.push({ kind: "create" });
+        if (hookStatus !== 200) return Response.json({ message: "you do not have access to this feature" }, { status: hookStatus });
         return Response.json({ id: 42, url: `https://api.github.com/repos/${REPO}/hooks/42`, ws_url: server.wsUrl });
       }
       if (method === "PATCH" && path.endsWith("/hooks/42")) {
@@ -149,6 +154,9 @@ function setup(
     github,
     secret: SECRET,
     token: TOKEN,
+    reconnectBaseMs: 20,
+    reconnectMaxMs: 60,
+    now,
   });
   return { db, config, channel, server, calls, lines };
 }
@@ -317,6 +325,87 @@ describe("forward channel", () => {
 
     expect(server.steps.filter((step) => step.kind === "delete").map((step) => step.detail)).toContain("42");
     expect(channel.status()[0]!.state).toBe("stopped");
+    server.close();
+    db.close();
+  });
+
+  test("an abnormal disconnect is retried with backoff, and events keep flowing after the reconnect", async () => {
+    const { db, channel, server } = setup();
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    server.drop();
+    await waitFor(() => server.connections() === 2, "the channel to reconnect");
+    expect(channel.status()[0]!.state).toBe("connected");
+
+    server.send(frame({ deliveryId: "delivery-after-reconnect" }));
+    await waitFor(() => listJobs(db).length === 1, "the delivery after the reconnect to become a job");
+    expect(listJobs(db)[0]!.deliveryId).toBe("delivery-after-reconnect");
+    expect(channel.status()[0]!.received).toBe(1);
+
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("a clean server-side close is not fought: no reconnect, state stopped", async () => {
+    const { db, channel, server } = setup();
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    server.closeClean();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    expect(server.connections()).toBe(1);
+    expect(channel.status()[0]!.state).toBe("stopped");
+    server.close();
+    db.close();
+  });
+
+  test("a 403 from the forwarding feature marks the repository unavailable and stops retrying", async () => {
+    const { db, channel, calls } = setup({}, [], 0, 403);
+
+    channel.start();
+    await waitFor(() => channel.status()[0]!.state === "unavailable", "the channel to give up");
+    const afterGiveUp = calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    expect(calls).toHaveLength(afterGiveUp);
+    expect(channel.status()[0]!.lastError).toContain("403");
+    db.close();
+  });
+
+  test("status carries the last event and when it arrived", async () => {
+    const { db, channel, server } = setup({}, [], 0, 200, () => 1_700_000_000_000);
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+
+    server.send(frame());
+
+    await waitFor(() => channel.status()[0]!.received === 1, "the frame to be counted");
+    expect(channel.status()[0]).toMatchObject({
+      lastEvent: "pull_request",
+      lastEventAt: 1_700_000_000_000,
+      lastError: null,
+    });
+    await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("the token and the webhook secret never reach the log", async () => {
+    const { db, channel, server, lines } = setup({ listen: { secret: SECRET, port: 0, hookIdAllowlist: ["999"] } });
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+    server.send(frame());
+    await waitFor(() => channel.status()[0]!.received === 1, "the frame to be handled");
+
+    const text = JSON.stringify(lines);
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain(SECRET);
+    expect(lines.some((line) => line.msg.includes("allowlist"))).toBe(true);
+
+    await channel.stop();
     server.close();
     db.close();
   });

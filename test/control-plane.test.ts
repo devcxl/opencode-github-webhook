@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { validateConfig } from "../src/core/config.ts";
 import { createLogger } from "../src/core/log.ts";
 import { openDatabase } from "../src/core/store/db.ts";
+import type { ForwardChannel } from "../src/host/forward-channel.ts";
 import { registerGuard, resetGuardRegistry } from "../src/host/guard-registry.ts";
 import { resetProcessState } from "../src/host/process-state.ts";
 import { createReceiver } from "../src/host/receiver.ts";
@@ -15,7 +16,7 @@ import { tempDbPath } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });
 
-async function controlPlane(config: ReturnType<typeof validateConfig>) {
+async function controlPlane(config: ReturnType<typeof validateConfig>, channel?: ForwardChannel) {
   const db = openDatabase(tempDbPath());
   const receiver = createReceiver({
     config,
@@ -42,6 +43,7 @@ async function controlPlane(config: ReturnType<typeof validateConfig>) {
     config,
     configPath: "/tmp/ghw-config.json",
     dbPath: "/tmp/ghw.db",
+    ...(channel ? { channel } : {}),
   });
   const status = async () => (await captured.status!({})) as Record<string, any>;
   return { db, receiver, control, status };
@@ -60,6 +62,45 @@ describe("control plane status", () => {
 
     expect(output.plugin).toMatchObject({ id: "github-webhook", listening: false, port: null, paused: false });
     expect(receiver.listening).toBe(false);
+    await control!.dispose();
+    db.close();
+  });
+
+  test("reports the forward channel per repository", async () => {
+    resetProcessState();
+    const config = validateConfig({ listen: { secret: "test-secret", port: 0 }, repos: { "devcxl/xxxxxxxx": {} } });
+    const channel: ForwardChannel = {
+      start: () => {},
+      stop: async () => {},
+      status: () => [
+        {
+          repo: "devcxl/xxxxxxxx",
+          hookId: 42,
+          state: "connected",
+          received: 3,
+          lastEvent: "issues",
+          lastEventAt: 1_700_000_000_000,
+          lastError: null,
+          staleDeleted: 1,
+        },
+      ],
+    };
+    const { db, control, status } = await controlPlane(config, channel);
+
+    const output = await status();
+
+    expect(output.channel).toEqual([
+      {
+        repo: "devcxl/xxxxxxxx",
+        hookId: 42,
+        state: "connected",
+        received: 3,
+        lastEvent: "issues",
+        lastEventAt: 1_700_000_000_000,
+        lastError: null,
+        staleDeleted: 1,
+      },
+    ]);
     await control!.dispose();
     db.close();
   });
