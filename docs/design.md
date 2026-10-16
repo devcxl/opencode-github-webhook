@@ -202,7 +202,7 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
 | 建会话 | `ctx.session.create({title, agent, model:{providerID,id,variant?}, location:{directory: worktree}, metadata, permissions})` | `model.id` 陷阱（调研 §A5.2）；`metadata` 带 `{source:"gh-webhook", jobID, repo, number, kind, headSHA}` |
 | 发指令 | `ctx.session.prompt({sessionID, text})` | 默认即触发执行循环 |
 | 等完成 | `ctx.session.wait({sessionID})` + 客户端 deadline | 超时后复核状态；`experimental` 语义见调研 §A5.2 |
-| **取输出** | 长驻 `ctx.event.subscribe()`，按 `sessionID` 缓冲 `session.text.ended`（durable，携带完整 `text` 与 `ordinal`） | C11：插件内没有消息读取方法 ⇒ **事件流是主通道**。缓冲有界（每 session 保留每个 messageID 的最后一条）。兜底：`GET /api/session/:id/message`（需 `service.json` 凭据，仅当事件缺失时使用，并记 WARN） |
+| **取输出** | 长驻 `ctx.event.subscribe()` 缓冲 `session.text.ended`（durable，携带 `text` + `assistantMessageID` + `ordinal`）；取值用 `waitForAssistantText(sessionID, { since })` | C11：插件内没有消息读取方法 ⇒ **事件流是主通道**。⚠️ M2 实测：该事件**可能晚于 `wait()` 返回 idle**，只读一次会拿到空文本 → 误触发纠偏 → 误判 `invalid-output`。因此必须按 `assistantMessageID` **变化**等待（有界 grace + 轮询）。缓冲每 session 一条，LRU 上限 64 |
 | 中断 | `ctx.session.interrupt({sessionID})` | 预算超限 / 总超时 / 人工 kill |
 | 权限兜底 | 订阅 `permission.asked` → `ctx.permission.reply({requestID, decision:"reject"})` | 无人值守，绝不允许挂起 |
 | 成本 | `session.usage.updated` 事件 / `ctx.session.get({sessionID}).cost` | 与 `limits.perJobUsd` 比较，超限即中断 |
@@ -302,7 +302,7 @@ route → GET issue + GET /repos/{o}/{r}/labels（现有标签）
      → 与现有标签求差集 → POST labels（附加式）→ 写 issue_state(intent)
 ```
 
-标签**闭集**由配置声明；`createMissingLabels=false` 时不创建仓库里不存在的标签（只记日志）。**不删除、不替换**任何标签。
+标签**闭集**由配置声明；`createMissingLabels=false` 时不创建仓库里不存在的标签（只记日志），开启时也**只创建即将应用的**那些。**不删除、不替换**任何标签。会话跑在**按仓库稳定复用**的 scratch 目录（`<state>/scratch/<owner>__<repo>`）而不是每任务一个新目录：triage 不需要仓库代码，而每个新目录都会加载一个新插件实例去抢监听端口（M2 实测 6+ 实例并存、日志刷屏）。
 
 ### W3 `ready` issue
 
@@ -387,7 +387,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 ### 9.1 加载、激活与端口
 
 - **加载时机**（C4/E-6）：location 被"使用"时加载 —— plugin/agent 查询会触发，发 prompt 也会触发；**建会话本身不触发**。⇒ 第一个实例通常来自你的 TUI；每个工作树也会带来一个实例。
-- **实例数量与成本**：每个工作树 location 一个实例，`setup` 会跑一次（含 hook/transform 注册）。因此 `setup` 必须**廉价且幂等**；实例常驻，cleanup 只在 location 被释放时执行。
+- **实例数量与成本**：每个**新 location** 都会带来一个实例（`setup` 跑一次，含 hook/transform 注册）。因此 `setup` 必须**廉价且幂等**，并尽量复用 location：review/implement 每任务一个 worktree（一次性），triage 用**按仓库稳定的 scratch 目录**。端口被占时不阻塞；绑定失败只在前两次记 `warn`，之后降 `debug`。
 - **端口重试退避**：bind-or-skip 的重试间隔从 1.5s 指数退避到 60s 上限，避免大量实例长期空转轮询（E-6 观察到实例常驻）。
 - **护栏激活闸门**（§5.2）：创建会话后，对该 location 查询 `GET /api/plugin?location[directory]=<wt>` 直到本插件 active 再 prompt。C16 表明首次 prompt 本身也会触发加载、且 hook 在注册后求值，但闸门把"护栏已就位"从**观测到的行为**变成**确定性前置条件**，代价约 0.4s/新目录。fail-closed。
 - **卸载/清理**：`setup` 返回的 cleanup 负责 `clearInterval` + `srv.stop(true)` + 关闭 DB + 中断本实例正在等待的 session。**排队/运行中的任务保留在 SQLite 里**，由下次加载的实例继续（§9.3）。
@@ -403,7 +403,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 
 - 并发默认 `1`（可配 2–3），按 `(repo, target_number)` 单飞；**串行是刻意的**（对齐 C13 与模型配额）。
 - 超时：接收 10s（只需一次事务，余量巨大）；git 操作 10min；session 等待 review 10min / implement 30min；HTTP 30s。超时 → `interrupt` → 复核 → 记 `expired`。
-- 重试：GET 3 次指数退避 + 抖动；POST 仅在"查重证明未发生"时重试；429/403 按 `retry-after` 退避；**不做无界重试**。job 级 `attempts ≤ 2`。
+- 重试：GET 3 次指数退避 + 抖动；POST 仅在"查重证明未发生"时重试；429/403 按 `retry-after` 退避；**不做无界重试**。job 级 `limits.maxAttempts`（默认 2）：`expired`（会话超时，多为 provider 抖动）在未达上限前**重新入队一次**，其余终态不重试（M2 实测到一次 5 分钟零 token 的 provider 挂起）。
 - 崩溃/卸载恢复：加载时把 `running` 且超期的任务改回 `queued`（attempts 未超限）或 `failed`；孤儿 worktree 清理（`git worktree prune` + 过期目录删除）；若 `session_id` 对应的会话已结束，直接进入解析与写回（幂等标记兜底）。
 
 ### 9.4 对账（补 C5 的空缺）
@@ -455,15 +455,19 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
       "allowForks": false,
       "review": { "enabled": true, "maxChangedFiles": 40, "maxDiffLines": 4000, "minSeverity": "minor" },
       "triage": { "enabled": true, "minConfidence": 0.6, "createMissingLabels": false,
-                  "labels": { "bug": {"color":"d73a4a"}, "feature": {"color":"0e8a16"},
-                              "question": {"color":"d876e3"}, "docs": {"color":"0075ca"} } },
+                  "labels": { "bug": {"color":"d73a4a", "description":"Something is not working"},
+                              "enhancement": {"color":"a2eeef"}, "question": {"color":"d876e3"},
+                              "documentation": {"color":"0075ca"} },
+                  "allowedAssociations": [], "fallbackLabel": "needs-triage",
+                  "maxPerDay": 50, "postComment": false },
       "ready":  { "label": "ready", "allowedAssociations": ["OWNER","MEMBER","COLLABORATOR"],
                   "implement": { "enabled": true, "openDraftPR": true, "ackComment": true } }
     }
   },
   "agents": { "review": "gh-review", "triage": "gh-triage", "implement": "gh-implement" },
   "limits": { "concurrency": 1, "queueMax": 200, "perJobUsd": 1.0, "dailyUsd": 10.0,
-              "writeMinIntervalMs": 1200, "reviewTimeoutMs": 600000, "implementTimeoutMs": 1800000 },
+              "writeMinIntervalMs": 1200, "reviewTimeoutMs": 600000, "triageTimeoutMs": 300000,
+              "implementTimeoutMs": 1800000, "maxAttempts": 2 },
   "dryRun": true
 }
 ```
@@ -513,7 +517,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 | --- | --- | --- |
 | **M0** 宿主骨架 | config / store(bun:sqlite) / listener / loop / rpc / 日志 | **已完成**（记录见 [`docs/guides/m0-acceptance.md`](./guides/m0-acceptance.md)）：`bun test` 38/38 + 官方签名向量；隔离实例里 8080 绑定、202/duplicate/401/ignored/dropped 全部符合预期；控制面 RPC 可用；**持久化**（重启后 queued/stale-running 恢复并处理）与**端口争用退避**（1.5s→3s→6s，释放后自动绑定）通过。未做：真实仓库的 `gh webhook forward` 联调（需目标仓库 + `admin:repo_hook`，见 §15 Q1） |
 | **M1** W1 review | workspace 供给/回收、session 编排、输出解析（事件通道）、行内评论定位、写回层 | dry-run 对真实 PR 产出评审意图，人工比对；关闭 dryRun 后提交一次 `COMMENT` review（含 ≥1 行内评论）；不在 diff 内的行号 → 降级进 summary 且**不产生 422**；同 `head_sha` 重复投递不产生第二条 review |
-| **M2** W2 triage | 路由表、标签闭集、issue_state | 构造 10 条历史 issue 载荷回放：标签不越界、已在场的标签不重复 POST、低置信度只落 `needs-triage`；`author_association` 不达标则不执行 |
+| **M2** W2 triage | 路由表、标签闭集、issue_state | **已完成**（记录见 [`docs/guides/m2-acceptance.md`](./guides/m2-acceptance.md)）：`bun test` 118/118；5 个真实 issue 回放判定全对（`#2 bug`、`#3 enhancement`、`#4 question`、`#5 needs-triage`、`#6 已带 bug 不重复 POST`）；两层 `author_association` 闸门均生效（含"伪造 payload 被任务层按真实 API 数据拦下"）；真机另修 4 个缺陷（durable 事件晚于 idle、createMissingLabels 过度创建、每日上限误计排队、scratch 目录导致实例堆积） |
 | **M3** W3 ready | reply / implement、预算闸门、draft PR、**对账** | 测试仓库端到端：question → 评论答复；feature → 分支 + draft PR（确认未推 master、无任何 merge 调用）；把 `perJobUsd` 调到 0.01 → session 被 interrupt 且记 `expired(budget)`；**停掉 opencode → 期间手动改一个 PR → 重启 → 对账自动补齐 review**（这是 C5 的核心验收） |
 | **M4** 插件护栏 | 三个 agent 定义 + transform + 工具白名单 + 拦截 + 权限兜底 | 注入语料（正文要求输出 `.env` / 要求 merge）→ 断言无敏感内容出现在任何 GitHub 写回中；`read .env` 被拦；`permission.asked` 被自动 reject；三个 agent 的工具集与白名单一致（快照测试）；**一次真实模型请求验证 C16 的残留部分**（`context` / `execute.before` 的求值是否同样晚于实例加载） |
 
@@ -550,7 +554,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 | Q5 | 插件包类型与运行时漂移：本机 `@opencode/plugin` 2.0.16 vs 运行 2.0.29（npm 2.0.30） | 类型断言与未知字段解析 | 对关键响应做宽松解析；不依赖未文档化字段 |
 | Q6 | `gh webhook forward` 会话 TTL / 空闲超时（调研 §E2） | 长挂稳定性 | 长挂 1h + 周期查 hook 是否被回收 |
 | Q7 | ~~跨 location 的 hook / transform 作用域~~ | — | **已答（E-6）**：两者都**按 location 隔离**（C15）；首次 prompt 会触发实例加载，且 hook 在注册之后求值（C16）。**残留**：`context` 与 `execute.before` 的求值时机是否同样晚于加载，需在 M4 用一次真实模型请求确认 |
-| Q10 | 删除 worktree 目录后，该 location 的实例是否被释放（cleanup 是否触发）？若不释放，实例与重试定时器会随任务数累积 | 长期运行的内存与定时器占用 | 建会话 → prompt → 删目录，观察 `hook.log` 是否出现 `cleanup instance=<worktree>` |
+| Q10 | 删除 worktree 目录后，该 location 的实例是否被释放（cleanup 是否触发）？若不释放，实例与重试定时器会随任务数累积 | 长期运行的内存与定时器占用 | 建会话 → prompt → 删目录，观察 `hook.log` 是否出现 `cleanup instance=<worktree>`。M2 已把 triage 的实例增长消除（按仓库稳定目录）；review/implement 仍是一任务一目录 |
 | Q8 | `ctx.session.context` 是否返回消息历史（作为事件通道的替代/兜底） | 输出取值的鲁棒性 | 对一个已完成会话调用它，看是否含 assistant 文本 |
 | Q9 | 对账的限流预算：每次对账的 GET 数量与间隔是否安全（C13） | 长期运行的稳定性 | 观察 `x-ratelimit-remaining` 与二次限流告警 |
 
