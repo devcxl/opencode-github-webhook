@@ -80,7 +80,22 @@ node -e 'require("http").createServer((q,s)=>s.end("x")).listen(8080,"127.0.0.1"
 - 释放端口后：`"listener bound" port:8080`，`ss` 显示 opencode 持有 8080，`/healthz` 200。
 - 退避序列为 1.5s → 3s → 6s …（上限 60s，见设计 §9.1）。
 
-## 5. 未完成的验收项（需要真实仓库）
+## 5. 多实例并发（每个 location 一个实例共享同一队列）
+
+```bash
+# 同一个隔离实例里先后激活两个 location → 两个插件实例（日志中 "github-webhook ready" 出现 2 次）
+# limits.concurrency = 2，因此每个实例还各有两条泵
+# 连发 6 条不同投递（multi-1 … multi-6）
+```
+
+观测：
+
+- `setup` 两次 → 两个实例；第二个实例的监听绑定失败并按退避重试（`retryInMs:1500` → `3000`），主实例持有端口。
+- 6 条投递全部 `HTTP 202`。
+- `job_events` 中每个任务恰好一条 `claimed`；`jobs` 中 6 条任务 `attempts` 全为 1 ⇒ **无任务被领取两次、无重复处理**。
+- 这正是设计 §4/§9.1 里"单条原子 `UPDATE … RETURNING`"要保证的性质，现在有实测证据。
+
+## 6. 未完成的验收项（需要真实仓库）
 
 设计 §13 原列的 `gh webhook forward --secret` 联调需要：一个目标仓库 + 你的账号触发一次真实事件 + `admin:repo_hook` scope（设计 §15 Q1 未验证）。本机等价路径（真实 socket + 独立实现签名 + 真实 HTTP 往返）已全部通过。
 
@@ -95,7 +110,14 @@ gh webhook forward --repo <owner>/<repo> \
 # 同时在 GitHub 的 webhook delivery 页面可以看到我们返回的 {"outcome":"accepted","job_id":...}
 ```
 
-## 6. 已知限制（M0 有意为之）
+## 8. 实现注记（防止后人"顺手简化"踩回去）
+
+- **zod 4 的 `.default()` 是短路语义**：`z.object({...}).default({})` 会原样返回 `{}`，**不会**应用内层字段的默认值。嵌套对象必须用 `.prefault({})`（会把默认值再解析一遍）。`test/config.test.ts` 的 "applies defaults for an empty object" 与 "keeps a repository block and its nested defaults" 就是这条的回归测试。
+- **控制面用 zod schema 直接注册 RPC**：`Rpc.PortableDefinition` 接受 StandardSchemaV1，zod 4 天然满足，因此不需要引入 effect。
+- **控制面注册失败不致命**：`createReceiver`/`createWorkerLoop` 是关键路径，RPC 注册异常只记 `error` 日志并继续（`src/host/rpc.ts`）。
+- **每个实例都会开同一个 SQLite 并各起自己的泵**：这是刻意的（设计 §9.1），安全性由原子领取保证，已在 §5 验证。
+
+## 7. 已知限制（M0 有意为之）
 
 - 没有 job handler：所有任务被记为 `skipped(reason:"no-handler:unknown")`。真实的 review / triage / implement 在 M1–M3。
 - 没有 router：`kind` 固定为 `unknown`，业务幂等键是占位实现（M1/M2 移到 `core/router`）。
