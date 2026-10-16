@@ -205,7 +205,7 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
 | **取输出** | 长驻 `ctx.event.subscribe()` 缓冲 `session.text.ended`（durable，携带 `text` + `assistantMessageID` + `ordinal`）；取值用 `waitForAssistantText(sessionID, { since })` | C11：插件内没有消息读取方法 ⇒ **事件流是主通道**。⚠️ M2 实测：该事件**可能晚于 `wait()` 返回 idle**，只读一次会拿到空文本 → 误触发纠偏 → 误判 `invalid-output`。因此必须按 `assistantMessageID` **变化**等待（有界 grace + 轮询）。缓冲每 session 一条，LRU 上限 64 |
 | 中断 | `ctx.session.interrupt({sessionID})` | 预算超限 / 总超时 / 人工 kill |
 | 权限兜底 | 订阅 `permission.asked` → `ctx.permission.reply({requestID, decision:"reject"})` | 无人值守，绝不允许挂起 |
-| 成本 | `session.usage.updated` 事件 / `ctx.session.get({sessionID}).cost` | 与 `limits.perJobUsd` 比较，超限即中断 |
+| 成本 | `session.usage.updated` 事件 / `ctx.session.get({sessionID}).cost` | 同时看 `cost` 与 tokens：与 `limits.perJobUsd`、`limits.perJobTokens` 比较，超限即中断 |
 
 **执行策略**：主链路是 `create → 激活闸门 → prompt → wait → 从事件缓冲取文本`；SSE 长驻订阅同时承担成本闸门与权限兜底。**不把 `wait` 当唯一信号**：deadline 到了就复核 + interrupt。
 
@@ -424,8 +424,10 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 
 ### 9.5 背压与预算
 
-- 队列上限（默认 200）。溢出按优先级丢弃（`implement > review > triage`），记 `outcome:"dropped"` + WARN + 计数器；**绝不让接收端阻塞**（C6）。
-- 预算闸门：任务开始前查 `budget`（日 USD/次数），`session.usage.updated` 累计超 `perJobUsd` → `interrupt` + `expired(reason:"budget")`。这是"打标签就能烧钱"的直接对冲。
+- 队列上限（默认 200）。溢出按优先级丢弃（`ready > review > triage`，见 `KIND_PRIORITY`），记 `outcome:"dropped"` + WARN + 计数器；**绝不让接收端阻塞**（C6）。
+- 预算闸门：任务开始前查 `budget` 的**日总额**，运行中轮询会话消耗；超 `perJobUsd` / `perJobTokens` → `interrupt` + `expired(budget)` + 在 issue/PR 上留一条说明；超 `dailyUsd` / `dailyTokens` → 直接拒绝（`expired(daily-cap)`）且**不建工作树、不开会话**。这是"打标签就能烧钱"的直接对冲。
+  > **双口径的原因**（真机实测）：作者本机的主要 provider 不上报成本，`cost` 恒为 0 ⇒ 只看美元这道闸门永远不会触发。token 口径在真机上确实拦住了会话（`8718 > 1000 tokens`）。轮询间隔自适应（≤5s），短超时的会话按比例缩短采样窗口。
+  > **只对 `session-timeout*` 做有界重试**：预算中止重试只会再次超支（真机实测白烧一轮 16k tokens）。
 
 ---
 
@@ -475,7 +477,8 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
   "agents": { "review": "gh-review", "triage": "gh-triage", "implement": "gh-implement" },
   "limits": { "concurrency": 1, "queueMax": 200, "perJobUsd": 1.0, "dailyUsd": 10.0,
               "writeMinIntervalMs": 1200, "reviewTimeoutMs": 600000, "triageTimeoutMs": 300000,
-              "implementTimeoutMs": 1800000, "maxAttempts": 2 },
+              "implementTimeoutMs": 1800000, "maxAttempts": 2,
+              "perJobTokens": 2000000, "dailyTokens": 20000000 },
   "dryRun": true
 }
 ```
