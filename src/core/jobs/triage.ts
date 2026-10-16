@@ -1,6 +1,5 @@
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
-import type { WriteQueue } from "../github/writeQueue.ts";
 import {
   addIssueLabels,
   commentMarker,
@@ -11,14 +10,12 @@ import {
   listIssueComments,
   listRepoLabels,
 } from "../github/issues.ts";
-import type { Logger } from "../log.ts";
-import { parseContract } from "../output/parse.ts";
-import { triageResult, type TriageLabel } from "../output/schema.ts";
-import { readOnlyPermissions } from "../policy/permissions.ts";
-import { buildTriagePrompt, TRIAGE_RETRY_PROMPT } from "../prompt/triage.ts";
+import type { WriteQueue } from "../github/writeQueue.ts";
+import { issueBodyHash } from "../router/route.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
-import { countStartedJobsSince, upsertIssueState } from "../store/issueState.ts";
+import { countStartedJobsSince } from "../store/issueState.ts";
+import { ClassificationError, classifyIssue } from "./classify.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 
 /** Stable per-repository directory for text-only sessions (see core/workspace/scratch.ts). */
@@ -37,23 +34,11 @@ export interface TriageJobDeps {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Keep only the labels the agent is allowed to use and that reach the confidence bar. */
-export function selectLabels(
-  proposed: readonly TriageLabel[],
-  allowed: ReadonlySet<string>,
-  minConfidence: number,
-): { accepted: string[]; rejected: string[] } {
-  const accepted: string[] = [];
-  const rejected: string[] = [];
-  for (const label of proposed) {
-    if (!allowed.has(label.name) || label.confidence < minConfidence) rejected.push(label.name);
-    else if (!accepted.includes(label.name)) accepted.push(label.name);
-  }
-  return { accepted, rejected };
-}
-
 /**
  * W2 — classify an issue and apply labels (design §7).
+ *
+ * The classification itself lives in `classify.ts` because the `ready` flow needs the same answer
+ * (design: one implementation, so the two flows cannot disagree about what an issue is).
  *
  * Write discipline: labels are additive, always inside the configured closed set, only when they
  * are both allowed and missing; nothing is ever removed (design §8.4).
@@ -111,152 +96,110 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     phase("labels-resolved", `allowed=[${[...allowed].join(",")}] current=[${issue.labels.join(",")}]`);
 
     const scratch = await deps.scratchDir({ repo: job.repo });
-    let sessionId: string | undefined;
-    {
-      const session = await deps.runtime.createSession({
-        title: `Triage issue #${issueNumber} — ${job.repo}`,
-        agent: deps.config.agents.triage,
-        directory: scratch,
-        metadata: {
-          source: "github-webhook",
-          jobId: job.id,
-          kind: "triage",
-          repo: job.repo,
-          number: issueNumber,
+
+    let classification;
+    try {
+      classification = await classifyIssue(
+        {
+          runtime: deps.runtime,
+          logger,
+          agent: deps.config.agents.triage,
+          model: deps.model,
+          timeoutMs: deps.config.limits.triageTimeoutMs,
+          now,
         },
-        permissions: readOnlyPermissions(),
-        model: deps.model,
-      });
-      sessionId = session.id;
-      phase("session-created", session.id);
-
-      if (!(await deps.runtime.ensureLocationActive(scratch))) {
-        return { status: "failed", reason: "guard-not-active", sessionId, worktree: scratch };
-      }
-      phase("guard-active");
-
-      await deps.runtime.prompt(
-        sessionId,
-        buildTriagePrompt({
-          repo: job.repo,
-          number: issueNumber,
-          title: issue.title,
-          body: issue.body,
-          author: issue.authorLogin,
-          authorAssociation: issue.authorAssociation,
-          commentCount: issue.comments,
-          allowedLabels: configured,
-          currentLabels: issue.labels,
-          minConfidence: repoConfig.triage.minConfidence,
-        }),
-      );
-      phase("prompted");
-
-      const waitMs = deps.config.limits.triageTimeoutMs;
-      if ((await deps.runtime.wait(sessionId, { timeoutMs: waitMs })) === "timeout") {
-        await deps.runtime.interrupt(sessionId);
-        return { status: "expired", reason: "session-timeout", sessionId, worktree: scratch };
-      }
-      phase("idle");
-
-      let parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "", triageResult);
-      if (!parsed.ok) {
-        logger.warn("triage output did not match the contract; asking once more", { errors: parsed.errors });
-        const previous = deps.runtime.lastAssistantMessageId(sessionId);
-        await deps.runtime.prompt(sessionId, TRIAGE_RETRY_PROMPT(parsed.errors));
-        if ((await deps.runtime.wait(sessionId, { timeoutMs: Math.min(waitMs, 5 * 60 * 1000) })) === "timeout") {
-          await deps.runtime.interrupt(sessionId);
-          return { status: "expired", reason: "session-timeout-retry", sessionId, worktree: scratch };
-        }
-        parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "", triageResult);
-        if (!parsed.ok) return { status: "failed", reason: "invalid-output", sessionId, worktree: scratch };
-      }
-
-      const result = parsed.value!;
-      const { accepted, rejected } = selectLabels(result.labels, allowed, repoConfig.triage.minConfidence);
-      let toApply = accepted;
-
-      if (toApply.length === 0 && result.confidence < repoConfig.triage.minConfidence) {
-        const fallback = repoConfig.triage.fallbackLabel;
-        if (repoLabelNames.has(fallback)) toApply = [fallback];
-        else logger.info("low confidence and the fallback label does not exist", { repo: job.repo, fallback });
-      }
-
-      const missing = toApply.filter((label) => !issue.labels.includes(label));
-      phase("planned", `intent=${result.intent} confidence=${result.confidence} apply=[${missing.join(",")}] rejected=[${rejected.join(",")}]`);
-
-      const commentBody = deps.config.dryRun ? null : (result.comment ?? null);
-      if (deps.config.dryRun) {
-        logger.info("dry run: labels not applied", {
-          repo: job.repo,
-          issue: issueNumber,
-          intent: result.intent,
-          confidence: result.confidence,
-          wouldApply: missing,
-          rejected,
-        });
-        upsertIssueState(
+        {
           db,
-          {
+          jobId: job.id,
+          facts: {
             repo: job.repo,
             number: issueNumber,
-            intent: result.intent,
-            confidence: result.confidence,
-            bodyHash: job.dedupeKey.split("@").at(-1) ?? "",
+            title: issue.title,
+            body: issue.body,
+            author: issue.authorLogin,
+            authorAssociation: issue.authorAssociation,
+            commentCount: issue.comments,
+            currentLabels: issue.labels,
           },
-          now(),
-        );
-        phase("dry-run-publish", `${missing.length} labels, comment=${result.comment ? "yes" : "no"}`);
-        return { status: "skipped", reason: "dry-run", sessionId, worktree: scratch };
-      }
-
-      if (missing.length > 0) {
-        // Create only the labels we are about to apply: creating every configured-but-absent label
-        // would pollute the repository's label space (design §7 W2).
-        for (const name of missing.filter((label) => !repoLabelNames.has(label))) {
-          const definition = repoConfig.triage.labels[name];
-          await deps.writes.run(`label-create:${job.repo}:${name}`, () =>
-            createRepoLabel(deps.github, job.repo, {
-              name,
-              ...(definition?.color ? { color: definition.color } : {}),
-              ...(definition?.description ? { description: definition.description } : {}),
-            }),
-          );
-        }
-        await deps.writes.run(`labels:${job.repo}#${issueNumber}`, () =>
-          addIssueLabels(deps.github, job.repo, issueNumber, missing),
-        );
-        phase("labels-applied", missing.join(","));
-      }
-
-      if (commentBody && repoConfig.triage.postComment) {
-        const marker = commentMarker(job.id);
-        const existing = await listIssueComments(deps.github, { repo: job.repo, number: issueNumber });
-        if (!hasCommentMarker(existing, marker)) {
-          await deps.writes.run(`comment:${job.repo}#${issueNumber}`, () =>
-            createIssueComment(deps.github, {
-              repo: job.repo,
-              number: issueNumber,
-              body: `${commentBody}\n\n${marker}`,
-            }),
-          );
-          phase("comment-posted");
-        }
-      }
-
-      upsertIssueState(
-        db,
-        {
-          repo: job.repo,
-          number: issueNumber,
-          intent: result.intent,
-          confidence: result.confidence,
-          bodyHash: job.dedupeKey.split("@").at(-1) ?? "",
+          // The hash describes the content we actually classified, not the payload that woke us up.
+          bodyHash: issueBodyHash(issue.title, issue.body),
+          directory: scratch,
+          allowedLabels: configured,
+          minConfidence: repoConfig.triage.minConfidence,
         },
-        now(),
       );
-      deps.runtime.forget(sessionId);
-      return { status: "succeeded", sessionId, worktree: scratch };
+    } catch (error) {
+      if (error instanceof ClassificationError) {
+        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
+      }
+      throw error;
     }
+
+    const sessionId = classification.sessionId;
+    const accepted = classification.acceptedLabels.filter((label) => allowed.has(label));
+    let toApply = accepted;
+
+    if (toApply.length === 0 && classification.confidence < repoConfig.triage.minConfidence) {
+      const fallback = repoConfig.triage.fallbackLabel;
+      if (repoLabelNames.has(fallback)) toApply = [fallback];
+      else logger.info("low confidence and the fallback label does not exist", { repo: job.repo, fallback });
+    }
+
+    const missing = toApply.filter((label) => !issue.labels.includes(label));
+    phase(
+      "planned",
+      `intent=${classification.intent} confidence=${classification.confidence} apply=[${missing.join(",")}] rejected=[${classification.rejectedLabels.join(",")}]`,
+    );
+
+    const commentBody = deps.config.dryRun ? null : (classification.comment ?? null);
+    if (deps.config.dryRun) {
+      logger.info("dry run: labels not applied", {
+        repo: job.repo,
+        issue: issueNumber,
+        intent: classification.intent,
+        confidence: classification.confidence,
+        wouldApply: missing,
+        rejected: classification.rejectedLabels,
+      });
+      phase("dry-run-publish", `${missing.length} labels, comment=${classification.comment ? "yes" : "no"}`);
+      return { status: "skipped", reason: "dry-run", sessionId, worktree: scratch };
+    }
+
+    if (missing.length > 0) {
+      // Create only the labels we are about to apply: creating every configured-but-absent label
+      // would pollute the repository's label space (design §7 W2).
+      for (const name of missing.filter((label) => !repoLabelNames.has(label))) {
+        const definition = repoConfig.triage.labels[name];
+        await deps.writes.run(`label-create:${job.repo}:${name}`, () =>
+          createRepoLabel(deps.github, job.repo, {
+            name,
+            ...(definition?.color ? { color: definition.color } : {}),
+            ...(definition?.description ? { description: definition.description } : {}),
+          }),
+        );
+      }
+      await deps.writes.run(`labels:${job.repo}#${issueNumber}`, () =>
+        addIssueLabels(deps.github, job.repo, issueNumber, missing),
+      );
+      phase("labels-applied", missing.join(","));
+    }
+
+    if (commentBody && repoConfig.triage.postComment) {
+      const marker = commentMarker(job.id);
+      const existing = await listIssueComments(deps.github, { repo: job.repo, number: issueNumber });
+      if (!hasCommentMarker(existing, marker)) {
+        await deps.writes.run(`comment:${job.repo}#${issueNumber}`, () =>
+          createIssueComment(deps.github, {
+            repo: job.repo,
+            number: issueNumber,
+            body: `${commentBody}\n\n${marker}`,
+          }),
+        );
+        phase("comment-posted");
+      }
+    }
+
+    if (sessionId) deps.runtime.forget(sessionId);
+    return { status: "succeeded", sessionId, worktree: scratch };
   };
 }

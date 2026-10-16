@@ -3,7 +3,9 @@ import { validateConfig, type Config } from "../src/core/config.ts";
 import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
 import type { JobOutcome, JobHandler } from "../src/core/jobs/types.ts";
-import { createTriageHandler, selectLabels } from "../src/core/jobs/triage.ts";
+import { createTriageHandler } from "../src/core/jobs/triage.ts";
+import { selectLabels } from "../src/core/jobs/classify.ts";
+import { issueBodyHash } from "../src/core/router/route.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
 import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
@@ -14,7 +16,8 @@ import { tempDbPath } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const ISSUE = 11;
-const BODY_HASH = "abc123def4567890";
+// The handler derives the hash from the issue content it actually classified.
+const BODY_HASH = issueBodyHash("App crashes on empty input", "Steps: press Run with no data.");
 const logger = createLogger({ level: "error", write: () => {} });
 let lastMessageId: string | null = null;
 let messageCounter = 0;
