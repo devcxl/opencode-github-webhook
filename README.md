@@ -9,6 +9,8 @@
 | **issue 自动分类** | issue `opened` / `reopened` / `edited` | 从**闭集**里打标签 + 置信度闸门（默认 0.6）；不发明仓库里不存在的标签 |
 | **`ready` 授权干活** | 有人给 issue 打上 `ready` 标签 | 提问类 → 直接答复；需求类 → 隔离工作树里实现、跑仓库自己的测试、推分支 + 开**草稿** PR |
 
+实时事件由插件**自己持有的转发通道**送达（自己建 dev webhook、自己连事件流、退出时删除，见 [ADR 0004](docs/adr/0004-forward-channel-as-second-ingress.md)）：不需要常驻 `gh webhook forward`，也**不需要占用端口**。
+
 ## 三条硬性约定
 
 1. **绝不自动合并**。评审只发 `COMMENT`；实现只产出草稿 PR。合并永远是人来做。
@@ -63,9 +65,10 @@ curl -s -u opencode:$OPENCODE_SERVER_PASSWORD \
 ```
 
 ```bash
-# 4) 在 GitHub 仓库 Settings → Webhooks 添一个：Payload URL = http://<你的机器>:8080/webhook
-#    Content type = application/json，Secret = $GHW_WEBHOOK_SECRET，事件勾 Pull requests + Issues
-#    本机联调可用 gh webhook forward（注意写 127.0.0.1，别写 localhost）——见 docs/guides/live-forwarding.md
+# 4) 实时事件默认已经通了（插件自建 dev webhook，见 ADR 0004），无需额外配置。
+#    可选：想再收"公网 hook / 隧道"这条入口时，在 GitHub Settings → Webhooks 添一个
+#    Payload URL = http://<你的机器>:8080/webhook、Content type = application/json、Secret = $GHW_WEBHOOK_SECRET、
+#    事件勾 Pull requests + Issues；本机手工联调可用 gh webhook forward（写 127.0.0.1，别写 localhost）
 ```
 
 详细配置、行为、故障排查：**[docs/guides/usage.md](docs/guides/usage.md)**。

@@ -89,7 +89,9 @@
 - **Secret**：与 `GHW_WEBHOOK_SECRET` 相同
 - **Events**：只勾 **Pull requests** 和 **Issues**（`issues` 事件也包含 issue 上的标签操作）
 
-本机联调用 `gh webhook forward`：**URL 一定写 `127.0.0.1`，不要写 `localhost`**（会解析成 IPv6 `::1`，插件只监听 IPv4，
+**默认不需要建这个 webhook**：插件默认自己建立并持有转发通道（ADR 0004）——启动时创建 dev webhook、连上事件流、退出时删除，事件实时到达且不占端口。只有当你想要"公网 hook / 隧道"这条入口（或想手工联调）时才需要下面这些。
+
+手工联调用 `gh webhook forward` 时：**URL 一定写 `127.0.0.1`，不要写 `localhost`**（会解析成 IPv6 `::1`，插件只监听 IPv4，
 事件会静默丢失）。转发器不会自动回收，用完请手动删（GitHub 每事件类型上限 20 个 hook）。
 
 ## 4. 配置参考
@@ -101,7 +103,10 @@
 | `github.apiBase` | `https://api.github.com` | GitHub Enterprise 改这里 |
 | `github.tokenEnv` | `GHW_GITHUB_TOKEN` | 读哪个环境变量做 token |
 | `github.reviewEvent` | `COMMENT` | 固定值（个人 PAT 不能用 `APPROVE`） |
+| `listen.enabled` | `true` | 关掉 HTTP 入口（只靠转发通道时用；关了就不占任何端口） |
 | `listen.host` / `listen.port` / `listen.path` | `127.0.0.1` / `8080` / `/webhook` | 接收器 |
+| `forward.enabled` | `true` | 转发通道（插件自建 dev webhook + 持有事件流，ADR 0004） |
+| `forward.events` | `["pull_request","issues"]` | 通道订阅的事件（只订阅路由器真正处理的） |
 | `listen.secretEnv` / `listen.secret` | `GHW_WEBHOOK_SECRET` / — | `secret` 内联优先 |
 | `listen.hookIdAllowlist` | `[]` | 只接受这些 hook id 的投递（空 = 不限） |
 | `store.dbPath` | `$XDG_STATE_HOME/opencode-github-webhook/ghw.db` | 队列库 |
@@ -240,7 +245,7 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 
 | method | 作用 |
 | --- | --- |
-| `status` | 队列/最近任务/当日预算/护栏（`output.guard`：`blocked`、`blockedReasons`、`kept`、`pruned`、`locations`、`missingAgents`） |
+| `status` | 队列/最近任务/当日预算/**转发通道**（`output.channel`：每仓库 `hookId`/`state`/`received`/`lastEvent`/`lastEventAt`/`lastError`/`staleDeleted`）/护栏（`output.guard`：`blocked`、`blockedReasons`、`kept`、`pruned`、`locations`、`missingAgents`） |
 | `pause` / `resume` | 暂停/恢复取任务（对账也会跟着停） |
 | `retry {jobId}` | 把 `failed`/`expired`/`skipped` 的任务重新排队 |
 
@@ -269,6 +274,10 @@ JSON 行（`logLevel` 控制级别）。常用字段：`jobId`、`kind`、`repo`
 | 任务 `expired: session-timeout` | 模型太慢 | 调大 `limits.triageTimeoutMs` / `reviewTimeoutMs` / `implementTimeoutMs`，或换模型 |
 | 美元闸门从不触发 | provider 不上报成本 | 用 token 口径（`perJobTokens`/`dailyTokens`） |
 | 打了 `ready` 没反应 | 打标签的人权限不够 / 标签名与 `ready.label` 不一致 / 该 issue 是 PR | 看 `status.recent` 的 `reason` |
+| 通道一直 `state: unavailable` | 建 dev webhook 返回 403：预览能力不可用，或 token 没有 webhook 写权限（fine-grained 需要 `Webhooks: Read and write`） | 修 token/权限后重启；期间功能降级为仅对账 |
+| 通道根本不建 hook | `dryRun: true`（这是有意的："完全无写入"包括不在仓库里留 hook）或 `forward.enabled: false` | 需要实时事件就把 `dryRun` 关掉 |
+| 我手动 `gh webhook forward` 的 hook 消失了 | 通道启动会清扫本仓库内所有指向 `webhook-forwarder.github.com` 的 hook（ADR 0004 记录的被接受后果） | 手工联调时先停插件，或接受共用同一条通道 |
+| 不想让插件占端口 | 设 `listen.enabled: false` | 转发通道不需要端口；`status.plugin` 会显示 `listening:false`/`port:null` |
 | 分支推送报分叉冲突 | 同分支名已存在于远端（上次演示/试跑残留） | 删掉远端 `gh-bot/issue-*` 分支后重试 |
 | hook 越积越多 | `gh webhook forward`/联调 hook 不自动回收（每事件类型上限 20） | `gh api -X DELETE repos/{o}/{r}/hooks/{id}` |
 
@@ -276,6 +285,9 @@ JSON 行（`logLevel` 控制级别）。常用字段：`jobId`、`kind`、`repo`
 
 **为什么评审只发 `COMMENT`，不能 `APPROVE`？**
 用个人 PAT 时 GitHub 不允许自我批准；本插件的定位也是"给意见、留人工判断"，所以写死 `COMMENT`。
+
+**还需要常驻 `gh webhook forward`、或开一个端口吗？**
+不需要。插件自己建立并持有转发通道（ADR 0004）：它创建 dev webhook、用 WebSocket 收事件、把每条投递交给与 HTTP 入口完全相同的处理函数，并把状态码回执给 GitHub（在 hook 的投递页可见）。端口只在你想收公网 hook / 隧道投递时才需要。
 
 **它会不会自己合并、自己 push 到主分支？**
 不会。实现链路只推 `gh-bot/*` 分支 + 开**草稿** PR；agent 的 `git push` 被护栏直接拦；插件代码里没有任何 merge 调用。

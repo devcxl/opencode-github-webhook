@@ -438,7 +438,18 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - 限流友好：每个 repo 每次对账只发 2–4 个 GET（`?state=open&per_page=50`），并在 `sync_state` 记游标与时间戳；`dryRun` 下只打印将要入队的清单。
 - **这是"入口非 7×24"的补偿手段，也是重启后自动续上的机制**——设计上把它当成一等公民，而不是兜底补丁。
 
-### 9.6 转发通道的实测运维事实（见 `docs/guides/live-forwarding.md`）
+### 9.6 转发通道（实现契约 + 实测运维事实）
+
+**实现**（ADR 0004；票据 M5-01…M5-07）：插件自己持有转发通道——按仓库创建 dev webhook、拨 `ws_url`、把每条投递交给与 HTTP 入口**同一个**投递函数，并把我们的状态码作为回执写回。
+
+- **生命周期**：启动先**清扫**本仓库内所有 `config.url` 指向 `webhook-forwarder.github.com` 的 hook（含人工 `gh webhook forward` 留下的）→ 创建（`active:false`）→ 拨号（`Authorization: <token>`）→ **连接建立后**才 `PATCH active:true`（先连后激活，否则窗口内的事件会丢）→ 退出时删除自己的 hook。**不做复用**（`ws_url` 只出现在 create 响应里，崩溃后拿不到），因此不需要额外状态表；重启期间有数秒窗口，缺口由对账兜底。
+- **投递语义与 HTTP 入口完全一致**（两者共用 `createDeliveryHandler`）：同一个 `listen.secret` 验签、`hookIdAllowlist` 把插件自己的 hook id 视作已知、路由与幂等键相同 ⇒ 两条入口重复收到同一条投递只算一次（真机验证）。
+- **韧性**：非 1000 断开按指数退避重连（5s 起、上限 60s），只重拨同一个 hook 不重建；1000 干净关闭则停止；建 hook 返回 403（预览能力不可用 / token 缺 webhook 写权限）⇒ 该仓库 `unavailable` 并停止重试，其余功能不受影响。
+- **`dryRun: true` ⇒ 不创建 hook**（"完全无写入"包括不在仓库里留 hook）。`forward.enabled` 默认 true；与监听器可并存，也可只留其一（`listen.enabled:false` 时端口完全不绑）。
+- **可观测**：`status.channel` 每仓库 `{repo, hookId, state, received, lastEvent, lastEventAt, lastError, staleDeleted}`（`state ∈ disabled|starting|connected|degraded|unavailable|stopped`）；日志事件 `forward channel starting / connected / disconnected / receipt / deleted a stale dev webhook / swept stale dev webhooks`。
+- **真机踩到的一处**（`docs/guides/m5-acceptance.md`）：真实帧的 JSON 键名与 Go 客户端 `Header`/`Body` 的**大小写不敏感**解析不同，第一版把真帧判成 `400 missing X-GitHub-Event` ⇒ 解析必须容错，且读不出头的帧要打出真实键名而不是静默失败。
+
+用 `gh webhook forward` **手动**联调时，下面这些仍然适用：
 
 - **临时 hook 不会自动回收**：`gh webhook forward` 退出后 hook 仍 `active`。GitHub 限制"每种事件类型最多 20 个 hook"，所以每次联调结束都要确认并删除：`gh api repos/{o}/{r}/hooks`（列）→ `gh api -X DELETE repos/{o}/{r}/hooks/{id}`。建议把这一条写进本地联调清单。
 - **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径会记 `request to an unknown path`。
@@ -478,9 +489,10 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
     "tokenEnv": "GHW_GITHUB_TOKEN",
     "reviewEvent": "COMMENT"
   },
-  "listen": { "host": "127.0.0.1", "port": 8080, "path": "/webhook",
+  "listen": { "enabled": true, "host": "127.0.0.1", "port": 8080, "path": "/webhook",
               "secretEnv": "GHW_WEBHOOK_SECRET", "hookIdAllowlist": [],
               "rebindBaseMs": 1500, "rebindMaxMs": 60000 },
+  "forward": { "enabled": true, "events": ["pull_request", "issues"] },
   "store":    { "dbPath": "~/.local/state/opencode-github-webhook/ghw.db" },
   "reconcile": { "enabled": true, "intervalMs": 900000 },
   "repos": {
@@ -495,7 +507,7 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
                               "documentation": {"color":"0075ca"} },
                   "allowedAssociations": [], "fallbackLabel": "needs-triage",
                   "maxPerDay": 50, "postComment": false },
-      "ready":  { "label": "ready", "allowedAssociations": ["OWNER","MEMBER","COLLABORATOR"],
+      "ready":  { "label": "ready", "allowedPermissions": ["admin","write"], "allowedUsers": [],
                   "implement": { "enabled": true, "openDraftPR": true, "ackComment": true } }
     }
   },
@@ -507,6 +519,8 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
   "dryRun": true
 }
 ```
+
+`listen.enabled` 与 `forward.enabled` 是两条入口的开关：默认都开（监听器收公网 hook / 隧道，转发通道收 GitHub 的 dev webhook 事件流）；只想留一条时关掉另一条即可，**转发通道不需要任何端口**（ADR 0004）。`forward.events` 只订阅路由器真正处理的事件类型。
 
 配置加载即校验（缺 secret / token env / agent id 不存在 → 启动失败）。**fail-fast 优于运行期惊喜。**
 

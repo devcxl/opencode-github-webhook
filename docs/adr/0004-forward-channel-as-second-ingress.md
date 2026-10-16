@@ -56,4 +56,6 @@ ADR 0001 选择了"插件自开监听端口"作为唯一入口，并把"在插�
 
 - 协议：`cli/gh-webhook` v0.2.0 源码（`webhook/create_webhook.go`、`webhook/forward.go`），2026-10-16 核对。
 - 实测事实（`docs/guides/live-forwarding.md`）：仓库级转发只需 `repo` scope；临时 hook 的 `config.url` 为 `https://webhook-forwarder.github.com/hook` 且不会自动过期；连接建立前到达的 `ping` 可能拿到转发器后端返回的 404。
-- 验收：`docs/guides/m5-acceptance.md`（issue #29）。
+- 真机（`docs/guides/m5-acceptance.md`，隔离实例、`listen.enabled:false`、对账关闭）：5 条真实投递（真实 UUID）全部经通道入队，其中 `ready` 链路在 issue #30 上产出**真实答复评论**；hook 投递日志显示我们的回执（202/200）；重启时清扫掉崩溃遗留的 hook 并重建（仓库里始终只有一个）。
+- 真机踩到的一处：真帧的 JSON 键名与 Go 客户端 `Header`/`Body` 的**大小写不敏感**解析不同 ⇒ 解析改容错，并把"读不出头"的帧打成日志（第一版因此静默失败成 400）。
+- 验收：issue #29；实现票据 #23–#28。
