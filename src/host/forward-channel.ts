@@ -71,6 +71,11 @@ interface HookRecord {
   config?: { url?: string };
 }
 
+/** GitHub answers 404 when the hook is already gone: deleting twice is not an error. */
+function isAlreadyGone(error: unknown): boolean {
+  return /\bfailed with 404\b/.test(String((error as Error)?.message ?? ""));
+}
+
 function headersFromFrame(header: Record<string, string[]> | undefined): Headers {
   const headers = new Headers();
   for (const [name, values] of Object.entries(header ?? {})) {
@@ -190,6 +195,14 @@ export function createForwardChannel(options: {
         state.staleDeleted += 1;
         logger.info("forward channel deleted a stale dev webhook", { repo, hookId: id, url: hook.config?.url });
       } catch (error) {
+        // A 404 means it is already gone — GitHub removes the dev webhook by itself when the socket
+        // that owned it closes cleanly (observed live). Deleting is idempotent, so this is not a
+        // failure; only a real error (permissions, network) deserves a warning.
+        if (isAlreadyGone(error)) {
+          state.staleDeleted += 1;
+          logger.info("forward channel found a stale dev webhook already gone", { repo, hookId: id });
+          continue;
+        }
         logger.warn("forward channel could not delete a stale dev webhook; continuing", { repo, hookId: id, error });
       }
     }
@@ -204,6 +217,12 @@ export function createForwardChannel(options: {
       await github.request("DELETE", `/repos/${owner}/${name}/hooks/${hookId}`);
       logger.info("forward channel deleted its dev webhook", { repo, hookId });
     } catch (error) {
+      if (isAlreadyGone(error)) {
+        // Closing the socket with code 1000 already made GitHub drop the hook (live evidence), so
+        // this is the normal path, not a problem.
+        logger.info("forward channel dev webhook was already gone", { repo, hookId });
+        return;
+      }
       // Cleanup is best effort: the next start sweeps whatever is left.
       logger.warn("forward channel could not delete its dev webhook", { repo, hookId, error });
     }

@@ -140,6 +140,7 @@ function setup(
       if (method === "DELETE" && path.includes("/hooks/")) {
         const hookId = Number(path.split("/").pop());
         server.steps.push({ kind: "delete", detail: String(hookId) });
+        if (deleteFailures === 9) return Response.json({ message: "Not Found" }, { status: 404 });
         if (deleteFailures > 0) {
           deleteFailures -= 1;
           return Response.json({ message: "cleanup refused" }, { status: 500 });
@@ -427,6 +428,27 @@ describe("forward channel", () => {
     expect(server.receipts[0]!.Status).toBe(202);
     expect(channel.status()[0]!.received).toBe(1);
     await channel.stop();
+    server.close();
+    db.close();
+  });
+
+  test("a hook GitHub already removed is not an error (cleaning up twice is safe)", async () => {
+    // Live evidence: closing the socket with code 1000 makes GitHub drop the dev webhook itself,
+    // so our DELETE then gets a 404 — the normal path, not a failure.
+    const { db, channel, server, lines } = setup(
+      {},
+      [{ id: 7001, config: { url: "https://webhook-forwarder.github.com/hook" } }],
+      9, // every DELETE answers 404
+    );
+
+    channel.start();
+    await waitFor(() => server.connections() === 1, "the channel to connect");
+    await channel.stop();
+
+    expect(channel.status()[0]!.state).toBe("stopped");
+    expect(channel.status()[0]!.staleDeleted).toBe(1);
+    expect(lines.some((line) => line.level === "warn" && line.msg.includes("could not delete"))).toBe(false);
+    expect(lines.some((line) => line.msg.includes("already gone"))).toBe(true);
     server.close();
     db.close();
   });
