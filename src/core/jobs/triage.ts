@@ -146,7 +146,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
         ) {
           phase("budget-notice");
         }
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
+        return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: scratch };
       }
       throw error;
     }
@@ -178,7 +178,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
         rejected: classification.rejectedLabels,
       });
       phase("dry-run-publish", `${missing.length} labels, comment=${classification.comment ? "yes" : "no"}`);
-      return { status: "skipped", reason: "dry-run", sessionId, worktree: scratch };
+      return { status: "skipped", reason: "dry-run", sessionId, directory: scratch };
     }
 
     if (missing.length > 0) {
@@ -216,6 +216,6 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     }
 
     if (sessionId) deps.runtime.forget(sessionId);
-    return { status: "succeeded", sessionId, worktree: scratch };
+    return { status: "succeeded", sessionId, directory: scratch };
   };
 }

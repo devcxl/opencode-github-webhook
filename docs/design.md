@@ -171,7 +171,7 @@ deliveries(delivery_id TEXT PRIMARY KEY, event TEXT, action TEXT, repo TEXT,
 jobs(id TEXT PRIMARY KEY, delivery_id TEXT, kind TEXT, repo TEXT, target_number INTEGER, head_sha TEXT,
      dedupe_key TEXT NOT NULL, priority INTEGER, status TEXT NOT NULL,
      attempts INTEGER DEFAULT 0, reason TEXT, payload TEXT,
-     session_id TEXT, worktree TEXT, branch TEXT,
+     session_id TEXT, directory TEXT, branch TEXT,
      created_at INTEGER, started_at INTEGER, finished_at INTEGER, error TEXT);
 CREATE UNIQUE INDEX jobs_dedupe ON jobs(dedupe_key, status) WHERE status IN ('queued','running','succeeded');
 

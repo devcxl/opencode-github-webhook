@@ -35,7 +35,7 @@ const MIGRATIONS: readonly string[] = [
     reason        text,
     payload       text not null,
     session_id    text,
-    worktree      text,
+    directory     text,
     branch        text,
     created_at    integer not null,
     started_at    integer,
@@ -94,6 +94,21 @@ export function openDatabase(path: string): Database {
 
 function applyMigrations(db: Database): void {
   for (const migration of MIGRATIONS) db.exec(migration);
+  migrateJobWorktreeColumn(db);
+}
+
+/**
+ * Schema v2 — the column holding "the directory this job ran in" is `directory`, not `worktree`:
+ * triage and reply sessions run in a scratch directory, which was never a git worktree (design §4).
+ *
+ * A rename is not idempotent, so it cannot live in the statement list above: the column check makes
+ * this safe to run on every open — for a fresh database, an upgraded one, and a pre-upgrade one
+ * (renamed here, rows preserved). To roll back, rename the column back the same way.
+ */
+function migrateJobWorktreeColumn(db: Database): void {
+  const columns = db.query("pragma table_info(jobs)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "worktree")) return;
+  db.exec("alter table jobs rename column worktree to directory");
 }
 
 export function appendJobEvent(db: Database, jobId: string, kind: string, detail?: string, now = Date.now()): void {

@@ -80,7 +80,7 @@ export function createWorkerLoop(options: {
           reason: outcome.reason,
           error: outcome.error,
           sessionId: outcome.sessionId ?? null,
-          worktree: outcome.worktree ?? null,
+          directory: outcome.directory ?? null,
           branch: outcome.branch ?? null,
         },
         now(),

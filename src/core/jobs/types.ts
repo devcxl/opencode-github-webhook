@@ -8,7 +8,7 @@ export interface JobOutcome {
   reason?: string;
   error?: string;
   sessionId?: string;
-  worktree?: string;
+  directory?: string;
   branch?: string;
 }
 

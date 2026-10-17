@@ -150,7 +150,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       ) {
         phase("budget-notice");
       }
-      return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: scratch };
+      return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: scratch };
     }
     phase("intent", `${classification.intent} (${classification.confidence}, reused=${classification.reused})`);
 
@@ -175,7 +175,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
         },
       );
       phase("budget-notice");
-      return { status: "expired", reason: "daily-cap", worktree: undefined };
+      return { status: "expired", reason: "daily-cap", directory: undefined };
     }
 
     const baseRef = repoConfig.baseBranch ?? (await getRepoDefaultBranch(deps.github, job.repo));
@@ -261,7 +261,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
         ) {
           phase("budget-notice");
         }
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path };
+        return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: workspace.path };
       }
       phase("answered", `outcome=${result.outcome}`);
 
@@ -282,13 +282,13 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
           body: body.slice(0, 400),
         });
         phase("dry-run-publish", `${result.outcome}, ${body.length} chars`);
-        return { status: "skipped", reason: "dry-run", sessionId, worktree: workspace.path };
+        return { status: "skipped", reason: "dry-run", sessionId, directory: workspace.path };
       }
 
       const existing = await listIssueComments(deps.github, { repo: job.repo, number: issueNumber });
       if (hasCommentMarker(existing, marker)) {
         phase("comment-already-present");
-        return { status: "succeeded", reason: "already-answered", sessionId, worktree: workspace.path };
+        return { status: "succeeded", reason: "already-answered", sessionId, directory: workspace.path };
       }
 
       await deps.writes.run(`reply:${job.repo}#${issueNumber}`, () =>
@@ -296,7 +296,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       );
       phase("comment-posted");
       deps.runtime.forget(sessionId);
-      return { status: "succeeded", reason: "answered", sessionId, worktree: workspace.path };
+      return { status: "succeeded", reason: "answered", sessionId, directory: workspace.path };
     } finally {
       await deps.removeWorkspace(workspace, logger).catch((error: unknown) => {
         logger.warn("workspace cleanup failed", { path: workspace.path, error });

@@ -133,7 +133,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
         { error, repo: job.repo, number: issue.number, jobId: job.id, kind: "ready" },
       );
       if (noticed) phase("budget-notice");
-      return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path, branch };
+      return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: workspace.path, branch };
     }
 
     phase("agent-outcome", result.outcome);
@@ -147,7 +147,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
       );
       const posted = await deps.publisher.notice({ repo: job.repo, number: issue.number, jobId: job.id, result });
       if (posted) phase("notice-posted", result.outcome);
-      return { status: "succeeded", reason: result.outcome, sessionId, worktree: workspace.path, branch };
+      return { status: "succeeded", reason: result.outcome, sessionId, directory: workspace.path, branch };
     }
 
     // The prompt asks the agent to commit; if it forgot, throwing the work away is the worst outcome.
@@ -158,7 +158,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     phase("branch-state", `${state.commits.length} commits, ${state.changedFilesSummary || "no diff"}`);
 
     if (state.commits.length === 0) {
-      return { status: "failed", reason: "no-commits", sessionId, worktree: workspace.path, branch };
+      return { status: "failed", reason: "no-commits", sessionId, directory: workspace.path, branch };
     }
 
     const testCommand = repoConfig?.testCommand;
@@ -187,7 +187,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     if (deps.config.dryRun) {
       logger.info("dry run: implementation not published", summary);
       phase("dry-run-publish", `${branch}: ${state.commits.length} commits, tests exit ${tests?.exitCode ?? "n/a"}`);
-      return { status: "skipped", reason: "dry-run", sessionId, worktree: workspace.path, branch };
+      return { status: "skipped", reason: "dry-run", sessionId, directory: workspace.path, branch };
     }
 
     if (tests && tests.exitCode !== 0) {
@@ -198,7 +198,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
         status: "failed",
         reason: tests.timedOut ? "tests-timeout" : "tests-failed",
         sessionId,
-        worktree: workspace.path,
+        directory: workspace.path,
         branch,
       };
     }
@@ -226,7 +226,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
       status: "succeeded",
       reason: published.outcome === "published" ? "published" : published.outcome,
       sessionId,
-      worktree: workspace.path,
+      directory: workspace.path,
       branch,
     };
   } finally {

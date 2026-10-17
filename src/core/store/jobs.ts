@@ -26,7 +26,7 @@ export interface Job {
   reason: string | null;
   payload: string;
   sessionId: string | null;
-  worktree: string | null;
+  directory: string | null;
   branch: string | null;
   createdAt: number;
   startedAt: number | null;
@@ -48,7 +48,7 @@ interface JobRow {
   reason: string | null;
   payload: string;
   session_id: string | null;
-  worktree: string | null;
+  directory: string | null;
   branch: string | null;
   created_at: number;
   started_at: number | null;
@@ -71,7 +71,7 @@ function toJob(row: JobRow): Job {
     reason: row.reason,
     payload: row.payload,
     sessionId: row.session_id,
-    worktree: row.worktree,
+    directory: row.directory,
     branch: row.branch,
     createdAt: row.created_at,
     startedAt: row.started_at,
@@ -288,14 +288,14 @@ export interface FinishInput {
   reason?: string;
   error?: string;
   sessionId?: string | null;
-  worktree?: string | null;
+  directory?: string | null;
   branch?: string | null;
 }
 
 export function finishJob(db: Database, input: FinishInput, now = Date.now()): void {
   db.run(
     `update jobs set status = ?, finished_at = ?, reason = coalesce(?, reason), error = coalesce(?, error),
-       session_id = coalesce(?, session_id), worktree = coalesce(?, worktree), branch = coalesce(?, branch)
+       session_id = coalesce(?, session_id), directory = coalesce(?, directory), branch = coalesce(?, branch)
      where id = ?`,
     [
       input.status,
@@ -303,17 +303,17 @@ export function finishJob(db: Database, input: FinishInput, now = Date.now()): v
       input.reason ?? null,
       input.error ?? null,
       input.sessionId ?? null,
-      input.worktree ?? null,
+      input.directory ?? null,
       input.branch ?? null,
       input.id,
     ],
   );
 }
 
-export function updateJobSession(db: Database, id: string, patch: { sessionId?: string; worktree?: string; branch?: string }): void {
+export function updateJobSession(db: Database, id: string, patch: { sessionId?: string; directory?: string; branch?: string }): void {
   db.run(
-    "update jobs set session_id = coalesce(?, session_id), worktree = coalesce(?, worktree), branch = coalesce(?, branch) where id = ?",
-    [patch.sessionId ?? null, patch.worktree ?? null, patch.branch ?? null, id],
+    "update jobs set session_id = coalesce(?, session_id), directory = coalesce(?, directory), branch = coalesce(?, branch) where id = ?",
+    [patch.sessionId ?? null, patch.directory ?? null, patch.branch ?? null, id],
   );
 }
 

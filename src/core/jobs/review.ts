@@ -221,7 +221,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
         ) {
           phase("budget-notice");
         }
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, worktree: workspace.path };
+        return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: workspace.path };
       }
 
       phase("parsed", `${review.comments.length} comments, verdict=${review.verdict}`);
@@ -246,7 +246,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
         phase("dry-run-publish", `${located.length} inline, ${dropped.length} degraded`);
         // Reported as `skipped`, not `succeeded`: nothing was published, so the business key must
         // stay available for a later real run (design §9.2).
-        return { status: "skipped", reason: "dry-run", sessionId, worktree: workspace.path };
+        return { status: "skipped", reason: "dry-run", sessionId, directory: workspace.path };
       }
 
       const published = await deps.writes.run(`review:${job.repo}#${prNumber}`, () =>
@@ -265,7 +265,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       );
       phase("published", `review ${published.id}`);
       deps.runtime.forget(sessionId);
-      return { status: "succeeded", reason: "published", sessionId, worktree: workspace.path };
+      return { status: "succeeded", reason: "published", sessionId, directory: workspace.path };
     } finally {
       await deps.remove(workspace, logger).catch((error: unknown) => {
         logger.warn("workspace cleanup failed", { path: workspace.path, error });
