@@ -231,7 +231,7 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
   await writeFile(diffPath, diffBody, "utf8");
   await writeFile(changedFilesPath, nameStatus, "utf8");
 
-  logger.info("工作区：工作区就绪", { repo, prNumber, path: workspacePath, diffLines: kept.length, truncated });
+  logger.info("工作区：就绪", { repo, prNumber, path: workspacePath, diffLines: kept.length, truncated });
 
   return {
     path: workspacePath,
