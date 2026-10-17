@@ -279,7 +279,7 @@ export async function runContractSession<T>(
           `the session timed out (${stage})`,
         );
       }
-      deps.logger.debug("会话：会话已空闲", {
+      deps.logger.debug("会话：回答等待已空闲", {
         jobId: input.jobId,
         sessionId,
         stage,

@@ -125,7 +125,7 @@ export function createSessionRuntime(options: {
           })(),
           timeout,
         ]);
-        logger.debug(outcome === "timeout" ? "会话：等待空闲超时" : "会话：会话已空闲", {
+        logger.debug(outcome === "timeout" ? "会话：等待空闲超时" : "会话：已空闲", {
           sessionID,
           outcome,
           timeoutMs: waitOptions.timeoutMs,
