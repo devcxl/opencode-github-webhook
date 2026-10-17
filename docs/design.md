@@ -480,6 +480,10 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 ## 10. 可观测性与可回滚
 
 - **结构化日志**（JSON 单行）：`{ts, level, delivery_id, event, action, repo, target, job_id, kind, session_id, phase, outcome, error}`；token/secret 全局脱敏。
+- **日志默认落盘**：同一份脱敏后的 JSON 行既写 stdout，也追加到 `<状态目录>/ghw.log`（默认 `$XDG_STATE_HOME/opencode-github-webhook/ghw.log`，与 `ghw.db` 同处）。文件权限 0600；单文件上限 5 MiB，到限改名为 `ghw.log.1` 并只保留这一份（常量，不做配置键）。
+  - 配置 `logFile`：缺省用上述路径；`"off"` 关闭落盘；其他字符串即自定义路径。与 `logLevel` 一样只在 `setup` 时读取一次，改动需重启 opencode。
+  - 打开/写入失败时本进程停用文件写入，并向 stdout 提示一次；主流程不受影响。
+  - 原因（2026-10-17 实测）：`opencode serve --service` 的服务进程 stdout 指向 `/dev/null`，opencode 自身的日志文件也不收录插件日志 ⇒ 只写 stdout 等于丢日志（ADR 0005）。
 - **RPC 控制面**（`ctx.rpc.register`，走 opencode 自己的鉴权，无需另开端口）：`status`（队列深度、运行中、最近失败、当日预算）、`pause` / `resume`、`retry(jobID)`。调用即 `POST /api/rpc/ghw/<method>`。
   > 注：`dryRun` **不在**控制面里，它是配置文件的键，插件只在 `setup` 时读一次 ⇒ 改它必须重启 opencode。这条更正是机器人在 issue #4 上答复时发现的（文档原先列了 `dryRun(bool)`，实现里并没有）。
 - **`job_events`**：每任务的阶段时间线（`received → routed → workspace_ready → session_created → guard_active → prompted → waited → parsed → published → cleaned`），失败时一眼看出停在哪一步。

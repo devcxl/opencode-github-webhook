@@ -149,6 +149,11 @@ const schema = z.object({
   repos: z.record(z.string(), repoConfig).prefault({}),
   /** Design §10：该值为 true 时写动作只记日志、不发出。 */
   dryRun: z.boolean().default(true),
+  /**
+   * 日志落盘路径：缺省 = 状态目录下 ghw.log，`"off"` 关闭。与 logLevel 一样在 setup 时读取一次，
+   * 改动需重启生效（design §10）。
+   */
+  logFile: z.string().min(1).optional(),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
 
