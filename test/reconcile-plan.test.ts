@@ -88,7 +88,7 @@ describe("reconcile planner: pull requests", () => {
       config: config(),
     });
     expect(plan.requests).toEqual([]);
-    expect(plan.skipped).toEqual([]); // not "skipped work" — this process simply does not do reviews
+    expect(plan.skipped).toEqual([]); // 不算"跳过了工作"——本进程压根不做 review
   });
 
   test("respects a repository with review switched off, and one that is not configured", () => {
@@ -142,7 +142,7 @@ describe("reconcile planner: ready issues", () => {
   });
 
   test("refuses to queue ready work when it cannot name who authorised it", () => {
-    // The label is the authorisation, so a reconcile cycle must not act on an anonymous one.
+    // label 本身就是授权，所以对账周期不能对匿名来源的 ready 标签动手。
     const plan = planReconciliation({
       snapshot: snapshot({ readyIssues: [{ number: 11, bodyHash: "hash1", labelActor: null }] }),
       config: config(),

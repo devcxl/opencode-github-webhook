@@ -147,7 +147,7 @@ function makeRuntime(): BotSessionRuntime {
     },
     async wait(_sessionID, options) {
       fakesState.fakes.waits.push(options);
-      // A real session takes time; the budget poller needs a window to observe it.
+      // 真实会话要花时间；预算轮询器得有个窗口才观察得到。
       if (fakesState.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, fakesState.waitMs));
       return "idle";
     },
@@ -218,7 +218,7 @@ async function runJobWithDatabase(
     },
   });
 
-  // Run through the real worker loop so the test also covers claim -> handler -> finishJob.
+  // 走真实的 worker loop，让测试同时覆盖 claim -> handler -> finishJob。
   let captured: JobOutcome | null = null;
   const wrapped: JobHandler = async (job, context) => {
     const outcome = await handler(job, context);
@@ -280,12 +280,12 @@ describe("review job", () => {
     expect(prompt).toContain("<untrusted");
     expect(prompt).toContain("feat: add handler");
     expect(prompt).toContain('"severity": "nit | minor | major | blocking"');
-    // The prompt must state which new-file line numbers may be targeted.
+    // prompt 必须说明可以指向新文件中的哪些行号。
     expect(prompt).toContain("new version of the file");
     expect(prompt).toContain("`app.ts`: 10-14");
 
-    // The session is created in the worktree with the review agent. Its permission rules come from
-    // the guard policy for that agent, which is the host runtime's job (see guard.test.ts).
+    // 会话在工作树里创建、用 review agent。它的权限规则来自该 agent 对应的 guard policy，
+    // 那是宿主运行时的职责（见 guard.test.ts）。
     expect(fakes.created[0]).toMatchObject({ agent: "gh-review", directory: "/tmp/ghw-test-worktrees/job-1" });
     expect(fakes.created[0]!.metadata).toMatchObject({ source: "github-webhook", kind: "review", headSha: HEAD_SHA });
 
@@ -377,7 +377,7 @@ describe("review job", () => {
   test("does not start a review once today's spend reached the daily ceiling", async () => {
     const fakes = makeFakes({ text: VALID_TEXT });
     const db = openDatabase(tempDbPath());
-    // Pretend an earlier job of today already spent the whole allowance.
+    // 假装今天更早的 job 已经把额度花光了。
     recordBudgetUsage(db, { day: budgetDay(Date.now()), kind: "review", tokens: 10, usd: 5 });
     const { outcome } = await runJobWithDatabase(db, makeConfig({ dryRun: false, dailyUsd: 5 }));
 

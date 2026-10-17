@@ -12,6 +12,7 @@ import {
 } from "../src/core/github/pulls.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });
+/** sleep 桩：让重试路径在测试里瞬时跑完，不做真实等待。 */
 const noWait = async () => {};
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {

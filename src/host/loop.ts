@@ -5,16 +5,18 @@ import type { JobHandler, JobOutcome } from "../core/jobs/types.ts";
 import { appendJobEvent } from "../core/store/db.ts";
 import { claimNextJob, finishJob, recoverStaleRunning, rescheduleJob, type Job } from "../core/store/jobs.ts";
 
+/** job 泵的控制面：`runOnce` 供测试单步驱动；`pause` 只停止领取新 job，不打断正在执行的那个。 */
 export interface WorkerLoop {
   start(): void;
   stop(): Promise<void>;
-  /** One claim/execute cycle; returns true when a job was processed. Used by tests. */
+  /** 一次"领取/执行"循环；处理了 job 时返回 true。测试用。 */
   runOnce(): Promise<boolean>;
   pause(): void;
   resume(): void;
   readonly paused: boolean;
 }
 
+/** 没活可干时的空转间隔：队列没有唤醒机制，只能轮询。 */
 const IDLE_DELAY_MS = 250;
 
 function sleep(ms: number): Promise<void> {
@@ -22,8 +24,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Serial job pump. Several plugin instances may share the database, so each cycle claims through a
- * single atomic UPDATE (design §9.1); an instance that loses the race simply finds no job.
+ * 串行 job 泵。多个插件实例可能共用同一个数据库，所以每轮都通过单条原子 UPDATE 领取
+ * （design §9.1）；竞争失败的实例只是发现没有 job 可领。
  */
 export function createWorkerLoop(options: {
   config: Config;
@@ -61,9 +63,8 @@ export function createWorkerLoop(options: {
     try {
       const outcome = await processJob(job);
 
-      // A session *timeout* is usually provider flakiness, not a bad job: retry it once, bounded by
-      // limits.maxAttempts. A budget stop is the opposite — it would breach again, and retrying it
-      // just spends more (observed live) — so only timeouts are retried (design §9.3).
+      // session *超时* 通常只是 provider 抖动，不是 job 本身有问题：在 limits.maxAttempts 内重试一次。
+      // 预算停止正相反 —— 重试还会再超，只会多花钱（实测见过）—— 所以只有超时才重试（design §9.3）。
       const retryable = outcome.status === "expired" && (outcome.reason ?? "").startsWith("session-timeout");
       if (retryable && job.attempts < config.limits.maxAttempts) {
         rescheduleJob(db, job.id, `retry after ${outcome.reason ?? "timeout"} (attempt ${job.attempts})`);
@@ -114,6 +115,7 @@ export function createWorkerLoop(options: {
   };
 
   return {
+    /** 先回收上一个进程留下的僵尸 running job，再按 limits.concurrency 拉起泵。 */
     start() {
       if (running) return;
       stopping = false;
@@ -126,6 +128,7 @@ export function createWorkerLoop(options: {
         void pump();
       }
     },
+    /** 停止泵，并触发 AbortSignal 让正在执行的 handler 中止；等泵循环退出后才返回。 */
     async stop() {
       stopping = true;
       abort.abort();

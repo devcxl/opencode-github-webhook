@@ -41,7 +41,7 @@ describe("tool policy table", () => {
       expect(kept).not.toContain("bash");
     }
     for (const role of ["review", "triage", "implement"] as const) {
-      expect(keptToolsForRole(role)).not.toContain("execute"); // arbitrary code with host access
+      expect(keptToolsForRole(role)).not.toContain("execute"); // 拥有 host 权限的任意代码执行
       expect(keptToolsForRole(role)).not.toContain("webfetch");
     }
   });
@@ -54,7 +54,7 @@ describe("tool policy table", () => {
       "skill",
       "execute",
     ]);
-    // Tools that are simply not present in this build are not an error.
+    // 这个构建里单纯不存在的工具不算错误。
     expect(toolsToDelete(policy, ["read", "shell"])).toEqual([]);
     expect(toolsToDelete(policy, [])).toEqual([]);
   });
@@ -64,7 +64,7 @@ describe("tool policy table", () => {
     expect(roleForAgent("gh-implement", AGENTS)).toBe("implement");
     expect(roleForAgent("build", AGENTS)).toBeNull();
     expect(toolPolicyFor("build", AGENTS)).toBeNull();
-    // A configured agent that is not one of the defaults still gets the right class.
+    // 配置成非默认名字的 agent 同样会被归入正确的类别。
     expect(toolPolicyFor("my-reviewer", { ...AGENTS, review: "my-reviewer" })?.role).toBe("review");
   });
 });
@@ -157,9 +157,9 @@ describe("call-level decisions", () => {
     expect(decide("read", { filePath: "/home/me/.ssh/id_rsa" })).toEqual({ action: "block", reason: "secret-path" });
     expect(decide("glob", { path: "~/.aws" })).toEqual({ action: "block", reason: "secret-path" });
     expect(decide("read", { filePath: "src/index.ts" })).toEqual({ action: "allow" });
-    // Reading outside the worktree is allowed: it is the credentials that are off limits.
+    // 在 worktree 之外读取是允许的：不能碰的只有凭证。
     expect(decide("read", { filePath: "/etc/hosts" })).toEqual({ action: "allow" });
-    // A search needle is not a target: `grep -r "\.env"` finds nothing by itself.
+    // 搜索关键字不是目标：`grep -r "\.env"` 本身什么都找不到。
     expect(decide("grep", { pattern: ".env", path: "src" })).toEqual({ action: "allow" });
   });
 
@@ -211,7 +211,7 @@ describe("session permissions", () => {
     expect(rules.some((rule) => rule.action === "read" && rule.resource === "*" && rule.effect === "allow")).toBe(true);
     const denyIndexes = rules.map((rule, index) => (rule.effect === "deny" ? index : -1)).filter((index) => index >= 0);
     expect(denyIndexes.length).toBeGreaterThan(0);
-    // Nothing may override the credential denials, so every deny sits after every allow.
+    // 不能让任何规则盖过凭证 deny，所以每条 deny 都必须排在所有 allow 之后。
     for (const index of denyIndexes) {
       for (let later = index + 1; later < rules.length; later += 1) {
         expect(rules[later]!.effect).toBe("deny");

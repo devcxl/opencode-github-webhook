@@ -4,15 +4,21 @@ import type { Logger } from "../log.ts";
 import { parseRepo } from "../repo.ts";
 import { runGitOrThrow } from "./git.ts";
 
+/**
+ * worktree 供给：让源仓库（operator 的本地 clone，或我们的 bare 缓存）就位 → fetch 需要的 ref
+ * → 建 worktree；PR 的 diff 也在这里落盘（design §7）。
+ */
+
+/** review 作业的 worktree 需求：检出 PR head，并产出 diff 与文件清单。 */
 export interface WorkspaceRequest {
   repo: string;
   prNumber: number;
-  /** Base branch name from the webhook payload; the merge base is computed locally. */
+  /** webhook payload 里的 base 分支名；merge base 在本地算。 */
   baseRef: string;
   jobId: string;
-  /** Reuse an existing clone instead of keeping a bare cache clone. */
+  /** 复用已有的 clone，而不是维护一个 bare 缓存 clone。 */
   localPath?: string;
-  /** Overrides `https://github.com/<repo>.git` (GitHub Enterprise or a file:// remote in tests). */
+  /** 覆盖 `https://github.com/<repo>.git`（GitHub Enterprise，或测试里的 file:// remote）。 */
   remoteUrl?: string;
   token: string;
   worktreesRoot: string;
@@ -21,6 +27,7 @@ export interface WorkspaceRequest {
   timeoutMs?: number;
 }
 
+/** 供给好的 review 工作区；`diffLines`/`truncated` 说明落盘的 diff 是否被截断。 */
 export interface Workspace {
   path: string;
   sourceRepo: string;
@@ -32,11 +39,12 @@ export interface Workspace {
   truncated: boolean;
 }
 
+/** base 工作区的需求：在 base 分支 tip 上开一个 worktree（`ready` 答复与 implement 作业的起点）。 */
 export interface BaseWorkspaceRequest {
   repo: string;
   baseRef: string;
   jobId: string;
-  /** When set, the worktree gets a new branch at the base tip; otherwise it is detached(read-only). */
+  /** 给了就在 base tip 上建新分支；否则 detached（按意图是只读）。 */
   createBranch?: string;
   localPath?: string;
   remoteUrl?: string;
@@ -46,6 +54,7 @@ export interface BaseWorkspaceRequest {
   timeoutMs?: number;
 }
 
+/** 供给好的 base 工作区；`branch` 为 null 表示 detached checkout。 */
 export interface BaseWorkspace {
   path: string;
   sourceRepo: string;
@@ -58,7 +67,7 @@ function cacheRepoDir(worktreesRoot: string, repo: string): string {
   return join(dirname(worktreesRoot), "repos", `${owner}__${name}.git`);
 }
 
-/** Where a repository's refs and worktrees come from: the operator's clone, or our bare cache. */
+/** 一个仓库的 ref 与 worktree 从哪里来：operator 的 clone，或我们的 bare 缓存。 */
 export function sourceRepoFor(input: { repo: string; worktreesRoot: string; localPath?: string }): string {
   return input.localPath ?? cacheRepoDir(input.worktreesRoot, input.repo);
 }
@@ -67,7 +76,7 @@ function defaultRemoteUrl(repo: string): string {
   return `https://github.com/${repo}.git`;
 }
 
-/** The git remote a repository is fetched from and pushed to (GitHub Enterprise / tests override it). */
+/** 一个仓库 fetch/push 用的 git remote（GitHub Enterprise 与测试会覆盖它）。 */
 export function remoteUrlFor(input: { repo: string; remoteUrl?: string }): string {
   return input.remoteUrl ?? defaultRemoteUrl(input.repo);
 }
@@ -82,7 +91,10 @@ interface GitBase {
   timeoutMs?: number;
 }
 
-/** Local clone when configured, otherwise a bare cache clone created on first use. */
+/**
+ * 配了本地 clone 就用它，否则用 bare 缓存 clone（首次使用时建）。
+ * 缓存用 `--filter=blob:none` 部分克隆，只为省磁盘；`rev-parse` 拿来当存在性探针。
+ */
 async function ensureSourceRepo(input: {
   repo: string;
   localPath?: string;
@@ -111,8 +123,8 @@ async function ensureSourceRepo(input: {
 }
 
 /**
- * Fetching by URL keeps working even when the local clone has no usable `origin` remote, and the
- * Pull Request ref works for fork and same-repo branches alike.
+ * 按 URL fetch，即使本地 clone 没有可用的 `origin` remote 也照样能工作；用 Pull Request ref
+ * 则让 fork 分支和同仓库分支走同一条路。
  */
 async function fetchRefs(input: { sourceRepo: string; remoteUrl: string; refspecs: string[]; git: GitBase }): Promise<void> {
   await runGitOrThrow(["fetch", "--no-tags", "--prune", input.remoteUrl, ...input.refspecs], {
@@ -121,6 +133,7 @@ async function fetchRefs(input: { sourceRepo: string; remoteUrl: string; refspec
   });
 }
 
+/** 清掉旧目录再 `worktree add`；给了 createBranch 就建/重置分支，否则 detached 检出。 */
 async function addWorktree(input: {
   sourceRepo: string;
   workspacePath: string;
@@ -131,8 +144,8 @@ async function addWorktree(input: {
   await rm(input.workspacePath, { recursive: true, force: true });
   await mkdir(dirname(input.workspacePath), { recursive: true });
 
-  // `-B` (create or reset): re-running the same job must start from the base tip again, and the
-  // branch lives in our own namespace (`gh-bot/...`) so resetting it cannot touch a human's work.
+  // `-B`（创建或重置）：同一个 job 重跑必须再次从 base tip 开始；分支在我们的命名空间
+  // （`gh-bot/...`）里，所以重置它碰不到别人的工作。
   const args = input.createBranch
     ? ["worktree", "add", "-B", input.createBranch, input.workspacePath, input.revision]
     : ["worktree", "add", "--detach", input.workspacePath, input.revision];
@@ -140,9 +153,9 @@ async function addWorktree(input: {
 }
 
 /**
- * A worktree at the tip of a base branch, used by jobs that need the repository to think or work
- * with: `ready` replies read the code before answering, and (later) implement jobs branch from it
- * (design §7). Without `createBranch` the checkout is detached, i.e. read-only by intent.
+ * base 分支 tip 上的 worktree，给那些需要"看着仓库"思考或干活的作业：`ready` 的答复会先读代码
+ * 再回答，（后续的）implement 作业从它开分支（design §7）。不给 `createBranch` 时是 detached
+ * checkout，即按意图只读。
  */
 export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Promise<BaseWorkspace> {
   const { repo, baseRef, jobId, token, worktreesRoot, logger } = request;
@@ -174,7 +187,7 @@ export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Pro
 }
 
 /**
- * One git worktree per job (ADR 0003), checked out at the pull request head.
+ * 每个 job 一个 git worktree（ADR 0003），检出到 pull request 的 head。
  */
 export async function provisionWorkspace(request: WorkspaceRequest): Promise<Workspace> {
   const { repo, prNumber, baseRef, jobId, token, worktreesRoot, logger } = request;
@@ -194,6 +207,7 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
   await addWorktree({ sourceRepo, workspacePath, revision: `refs/ghw/pull/${prNumber}`, git });
 
   const headSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...git, cwd: workspacePath })).stdout.trim();
+  // 取 merge-base 而不是 base ref 的 tip：PR 可能落后于 base，diff 必须只算 PR 自己的改动。
   const baseSha = (
     await runGitOrThrow(["merge-base", `refs/ghw/base/${baseRef}`, "HEAD"], { ...git, cwd: workspacePath })
   ).stdout.trim();
@@ -232,8 +246,8 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
 }
 
 /**
- * Drop a worktree (either flavour). The `refs/ghw/*` refs stay behind on purpose: they are a few
- * lightweight pointers per pull request and keeping them makes a re-run cheap (see docs/design.md §7).
+ * 回收 worktree（两种都适用）。`refs/ghw/*` 这几个 ref 刻意留着：每个 PR 就几个轻量指针，
+ * 留着能让重跑变便宜（见 docs/design.md §7）。
  */
 export async function removeWorkspace(
   workspace: { path: string; sourceRepo: string },

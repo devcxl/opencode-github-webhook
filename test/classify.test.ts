@@ -55,6 +55,7 @@ function reset(options: { text: string | string[]; guardActive?: boolean; waitRe
   };
 }
 
+/** 由 `state` 脚本驱动的假 runtime：回答文本与 wait 结果按队列出队，`wait` 队列为空时默认 "idle"。 */
 function makeRuntime(): BotSessionRuntime {
   return {
     async createSession(input) {
@@ -170,7 +171,7 @@ describe("classifyIssue", () => {
     const failure = await run(db).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ContractSessionError);
     expect(failure).toMatchObject({ status: "failed", reason: "invalid-output", sessionId: "ses_classify_1" });
-    // Nothing was persisted for an unusable answer.
+    // 回答不可用时不留任何持久化痕迹。
     expect(getIssueState(db, FACTS.repo, FACTS.number)).toBeNull();
     db.close();
   });
@@ -207,14 +208,14 @@ describe("classifyIssue", () => {
   test("reuses a fresh classification instead of paying for another session", async () => {
     reset({ text: classificationText() });
     const db = openDatabase(tempDbPath());
-    await run(db); // first run persists
+    await run(db); // 第一次运行会写入状态
     const sessionsAfterFirst = state.created.length;
 
     const reused = await run(db, { reuse: true });
 
     expect(reused).toMatchObject({ intent: "bug", confidence: 0.9, reused: true });
     expect(reused.sessionId).toBeUndefined();
-    expect(state.created).toHaveLength(sessionsAfterFirst); // no second session
+    expect(state.created).toHaveLength(sessionsAfterFirst); // 没有第二个 session
     db.close();
   });
 
@@ -235,7 +236,7 @@ describe("classifyIssue", () => {
   test("does not reuse a classification once the issue content changed", async () => {
     reset({ text: [classificationText(), classificationText({ intent: "question" })] });
     const db = openDatabase(tempDbPath());
-    await run(db); // seeds the state for the original content
+    await run(db); // 先为原始内容写入状态
 
     const editedHash = issueBodyHash("new title", "new body");
     const edited = await run(db, { reuse: true, bodyHash: editedHash });
@@ -243,7 +244,7 @@ describe("classifyIssue", () => {
     expect(edited.reused).toBe(false);
     expect(edited.intent).toBe("question");
     expect(state.created).toHaveLength(2);
-    // The state now describes the content we just classified.
+    // 状态现在描述的是刚完成分类的内容。
     expect(getIssueState(db, FACTS.repo, FACTS.number)).toMatchObject({ intent: "question", bodyHash: editedHash });
     db.close();
   });

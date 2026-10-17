@@ -38,7 +38,7 @@ function setup(options: { config?: Config; pulls?: SnapshotPullRequest[]; ready?
     config,
     db,
     logger,
-    github: {} as GitHubClient, // the fetchers below are injected; no request leaves this test
+    github: {} as GitHubClient, // 下面的 fetcher 都是注入的；这个测试不会发出任何请求
     availableKinds: ["review", "ready", "triage"],
     fetchPulls: async () => {
       fetchCount += 1;
@@ -107,9 +107,9 @@ describe("reconciler", () => {
 
     const reports = await reconciler.runOnce();
 
-    expect(reports[0]!.queued).toEqual([]); // nothing was enqueued
+    expect(reports[0]!.queued).toEqual([]); // 什么都没入队
     expect(listJobs(db)).toHaveLength(0);
-    expect(getSyncState(db, REPO)).toMatchObject({ prCursor: "7" }); // it still records what it saw
+    expect(getSyncState(db, REPO)).toMatchObject({ prCursor: "7" }); // 但仍然记录了看到的内容
     db.close();
   });
 
@@ -118,7 +118,7 @@ describe("reconciler", () => {
 
     await reconciler.runOnce();
 
-    expect(fetches()).toBe(2); // one for open pull requests, one for ready issues
+    expect(fetches()).toBe(2); // 一次拉 open PR，一次拉 ready issue
     db.close();
   });
 
@@ -154,7 +154,7 @@ describe("reconciler", () => {
   test("one broken repository does not stop the others", async () => {
     const db = openDatabase(tempDbPath());
     const config = validateConfig({
-      dryRun: false, // otherwise the reconciler prints instead of queueing
+      dryRun: false, // 否则对账器只打印计划、不入队
       repos: { [REPO]: {}, "devcxl/other": {} },
     });
     const reconciler = createReconciler({

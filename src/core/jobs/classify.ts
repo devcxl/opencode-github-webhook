@@ -1,3 +1,5 @@
+// issue 分类的唯一实现：跑一次 triage 契约会话，把回答按契约校验后落库。
+// triage job 与 ready 流程都走这里，两条流程才不会对同一个 issue 得出不同判断。
 import type { Database } from "bun:sqlite";
 import type { Logger } from "../log.ts";
 import { triageResult, type TriageLabel } from "../output/schema.ts";
@@ -7,7 +9,7 @@ import { appendJobEvent } from "../store/db.ts";
 import { getIssueState, upsertIssueState } from "../store/issueState.ts";
 import { runContractSession, type BudgetLimits } from "./session-run.ts";
 
-/** Default lifetime of a stored classification before it is re-derived. */
+/** 已存分类结果在被重新推导前的默认有效期。 */
 export const DEFAULT_REUSE_MS = 24 * 60 * 60 * 1000;
 
 export interface IssueFacts {
@@ -24,7 +26,7 @@ export interface IssueFacts {
 export interface ClassifyDeps {
   runtime: BotSessionRuntime;
   logger: Logger;
-  /** Agent that answers the triage contract; the same one the triage job uses. */
+  /** 回答 triage 契约的 agent；与 triage job 用的是同一个。 */
   agent: string;
   model?: ModelRef;
   timeoutMs: number;
@@ -34,12 +36,12 @@ export interface ClassifyDeps {
 export interface Classification {
   intent: string;
   confidence: number;
-  /** Labels the agent proposed, filtered to the allowed set and the confidence bar. */
+  /** agent 提议的 label，已按允许集合与置信度阈值过滤。 */
   acceptedLabels: string[];
   rejectedLabels: string[];
   comment: string | null;
   sessionId?: string;
-  /** True when a stored classification was reused instead of asking the model again. */
+  /** 为 true 表示复用了已存的分类结果，没有再去问模型。 */
   reused: boolean;
 }
 
@@ -47,21 +49,21 @@ export interface ClassifyInput {
   db: Database;
   jobId: string;
   facts: IssueFacts;
-  /** Content identity of the issue; persisted so a later run can reuse this classification. */
+  /** issue 的内容标识；落库后，之后的运行才能复用这次分类。 */
   bodyHash: string;
-  /** Directory for the text-only session (the caller owns and cleans it up). */
+  /** 纯文本会话所用的目录（由调用方负责创建与清理）。 */
   directory: string;
-  /** Labels the agent may propose; an empty list means "no label set configured". */
+  /** agent 可以提议的 label；空列表表示"没有配置标签集合"。 */
   allowedLabels: { name: string; description?: string }[];
   minConfidence: number;
-  /** Skip the model when a fresh classification for the same body hash is already stored. */
+  /** 同一 body hash 已存有未过期的分类结果时，跳过模型调用。 */
   reuse?: boolean;
-  /** Spend ceilings for the classification session (design §9.5). */
+  /** 分类会话的消耗上限（design §9.5）。 */
   budget?: BudgetLimits;
   maxAgeMs?: number;
 }
 
-/** Keep only the labels the agent is allowed to use and that reach the confidence bar. */
+/** 只保留 agent 有权使用、且达到置信度阈值的 label。 */
 export function selectLabels(
   proposed: readonly TriageLabel[],
   allowed: ReadonlySet<string>,
@@ -77,8 +79,8 @@ export function selectLabels(
 }
 
 /**
- * The stored classification for this exact issue content, or null when there is nothing usable:
- * no state yet, a different body (the issue was edited), or too old to trust.
+ * 这份 issue 内容已存的分类结果；没有可用结果时返回 null：还没有状态、正文变了（issue 被编辑过）、
+ * 或已过期不可信。
  */
 export function storedClassification(
   db: Database,
@@ -92,13 +94,10 @@ export function storedClassification(
 }
 
 /**
- * Ask the classification agent what this issue is, validate the answer against the contract, and
- * persist the result.
+ * 问分类 agent 这个 issue 是什么，按契约校验回答，并落库结果。
  *
- * This is the single place where "understand an issue" happens: the triage job uses it to pick
- * labels, and the `ready` flow uses it to decide between answering and implementing. Keeping one
- * implementation is what stops the two flows from drifting into two different opinions about the
- * same issue.
+ * "理解一个 issue"只在这里发生：triage job 用它挑 label，`ready` 流程用它决定是答复还是改代码。
+ * 只留一份实现，两条流程才不会对同一个 issue 长出两套判断。
  */
 export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): Promise<Classification> {
   const now = deps.now ?? Date.now;

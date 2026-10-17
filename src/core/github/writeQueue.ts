@@ -1,15 +1,15 @@
 import type { Logger } from "../log.ts";
 
+/** 串行写队列：所有变更类调用都从这里过，同一宿主内写操作按序且满足最小间隔（design §5.4）。 */
 export interface WriteQueue {
-  /** Queue one write; the returned promise settles with that write's own result. */
+  /** 排队一次写；返回的 promise 兑现该次写自身的结果。 */
   run<T>(label: string, action: () => Promise<T>): Promise<T>;
   readonly pending: number;
 }
 
 /**
- * GitHub asks integrators to make write requests serially with at least a one second pause
- * (docs/research §D4), and content-generating calls are capped per minute. Every mutating call in
- * this plugin goes through here so the pacing lives in exactly one place (design §5.4).
+ * GitHub 要求集成方串行写、且两次之间至少隔一秒（docs/research §D4），生成内容的调用还有每分钟上限。
+ * 本插件所有变更类调用都从这里过，节流逻辑因此只有一处（design §5.4）。
  */
 export function createWriteQueue(options: {
   minIntervalMs: number;
@@ -41,7 +41,7 @@ export function createWriteQueue(options: {
           pending -= 1;
         }
       });
-      // Keep the chain alive even when one write fails; the caller still sees its own rejection.
+      // 一次写失败也要保住链条；调用方仍能收到自己那份 rejection。
       chain = result.then(
         () => undefined,
         () => undefined,

@@ -7,28 +7,30 @@ import { planReconciliation, type ReconcileRequest, type SkippedTarget, type Sna
 import { enqueueJob, listJobKeysWithStatus, recoverStaleRunning } from "../core/store/jobs.ts";
 import { upsertSyncState } from "../core/store/syncState.ts";
 
+/** 一轮对账的结果，供调用方与测试断言。 */
 export interface ReconcileReport {
   repo: string;
   queued: ReconcileRequest[];
   skipped: SkippedTarget[];
   recovered: { requeued: number; failed: number };
-  /** Requests that lost a race with another instance (the job was already there). */
+  /** 输给了其他实例的竞争（job 已存在）的请求。 */
   raced: string[];
 }
 
+/** 对账器：加载时、定时器到点、以及测试各驱动一次 `runOnce`。 */
 export interface Reconciler {
   start(): void;
   stop(): void;
-  /** One cycle now; used at load, by the timer, and by tests. */
+  /** 立即跑一轮；加载时、定时器与测试都用它。 */
   runOnce(): Promise<ReconcileReport[]>;
 }
 
 /**
- * Catch up on what happened while nobody was listening (design §9.4).
+ * 补上没人监听期间发生的事（design §9.4）。
  *
- * The plugin's ingress is not always up (it needs an active location, docs/research §C4) and GitHub
- * never redelivers, so a cycle asks "what open work has no job behind it?" rather than "what was
- * missed". It runs at load and then on a timer; a dry run prints the plan instead of queueing it.
+ * 插件的入口并非总在线（需要有个活跃的 location，docs/research §C4），而 GitHub 从不重投，
+ * 所以一轮对账问的是"哪些未完成的活还没有 job 顶着"，而不是"错过了什么"。加载时跑一次，之后
+ * 按定时器跑；dry run 只打印计划，不排队。
  */
 export function createReconciler(options: {
   config: Config;
@@ -38,7 +40,7 @@ export function createReconciler(options: {
   availableKinds: string[];
   isPaused?: () => boolean;
   now?: () => number;
-  /** Test seams: the snapshot fetchers. */
+  /** 测试接缝：快照抓取器。 */
   fetchPulls?: (repo: string) => Promise<SnapshotPullRequest[]>;
   fetchReady?: (repo: string) => Promise<SnapshotReadyIssue[]>;
 }): Reconciler {
@@ -87,8 +89,8 @@ export function createReconciler(options: {
             targetNumber: request.targetNumber,
             headSha: request.kind === "review" ? request.dedupeKey.split("@").at(-1) ?? null : null,
             dedupeKey: request.dedupeKey,
-            // `sender` is what the ready handler authorises against; it comes from the issue
-            // timeline (GitHub's own record of who applied the label), never from the model.
+            // `sender` 是 ready handler 用来授权的对象；它来自 issue 时间线（GitHub 自己记录谁打了标签），
+            // 绝不来自模型。
             payload: JSON.stringify({
               source: "reconcile",
               reason: request.reason,
@@ -100,7 +102,7 @@ export function createReconciler(options: {
           else raced.push(request.dedupeKey);
         }
 
-        // Zombies: a job left running by a process that died is either retried or given up on.
+        // 僵尸：进程死掉后留下的 running job，要么重试，要么放弃。
         const recovered = options.config.dryRun
           ? { requeued: 0, failed: 0 }
           : recoverStaleRunning(options.db, { now: now() });
@@ -114,8 +116,8 @@ export function createReconciler(options: {
         const report: ReconcileReport = { repo, queued, skipped: plan.skipped, recovered, raced };
         reports.push(report);
 
-        // `planned` is what the snapshot says is missing; `queued` is what this cycle actually
-        // wrote. In a dry run nothing is written, so `planned` is the whole point of the report.
+        // `planned` 是快照显示还缺什么；`queued` 是本轮实际写了什么。dry run 什么都不写，
+        // 所以 `planned` 就是这份报告的全部意义。
         logger.info(options.config.dryRun ? "dry run: reconcile plan" : "reconcile cycle done", {
           repo,
           openPulls: pulls.length,

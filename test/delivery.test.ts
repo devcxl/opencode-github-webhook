@@ -8,9 +8,8 @@ import { createDeliveryHandler, type RawDelivery } from "../src/host/delivery.ts
 import { tempDbPath } from "./helpers.ts";
 
 /**
- * The shared delivery seam (ticket #23): one function turns a verified raw delivery into a job,
- * whatever carried it. The HTTP receiver is tested next to it over a real socket; here we go in
- * through the highest point that is not HTTP at all — headers plus bytes.
+ * 共用 delivery 接缝（ticket #23）：一个函数把校验过的原始 delivery 变成 job，不管它是怎么送来的。
+ * HTTP receiver 在旁边用真实 socket 测；这里从完全不是 HTTP 的最高点进入——headers 加字节。
  */
 
 const SECRET = "test-secret";
@@ -42,6 +41,7 @@ function setup(overrides: Record<string, unknown> = {}) {
   return { db, config, deliver };
 }
 
+/** `undefined` 表示取默认值，`null` 表示故意不带该 header（用于校验缺失时的行为）。 */
 function delivery(
   options: {
     body?: string;

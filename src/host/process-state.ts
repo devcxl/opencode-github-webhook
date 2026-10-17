@@ -2,27 +2,28 @@ import type { BotSessionRuntime } from "../core/session/runtime.ts";
 import type { Guard } from "./guard.ts";
 
 /**
- * State that must exist once per **process**, shared by every plugin instance.
+ * 必须**每进程**存在一份、由每个插件实例共享的状态。
  *
- * opencode loads a plugin instance per location, and each instance gets its own module registry:
- * module-level variables are per instance, not per process. A daemon anchored in a module variable
- * therefore came up three times (three worker loops on one queue, three listeners fighting for one
- * port) — observed live. `globalThis` is the one place every instance of this process agrees on.
+ * opencode 按 location 加载插件实例，而每个实例有自己的模块注册表：模块级变量是按实例的，不是
+ * 按进程的。挂在模块变量上的 daemon 因此起来了三次（三个 worker 循环抢一条队列，三个监听器抢
+ * 一个端口）—— 实测见过。`globalThis` 是这个进程里所有实例唯一能达成一致的地方。
  */
 export interface ProcessState {
-  /** The daemon built by the first location that loaded the plugin. */
+  /** 第一个加载插件的 location 搭起的 daemon。 */
   daemon?: {
     runtime: BotSessionRuntime;
     stop: () => Promise<void>;
-    /** Directory of the location that built it: only that location tears it down. */
+    /** 搭起它的 location 目录：只有那个 location 会拆它。 */
     owner: string;
   };
-  /** Guard hooks are per location, so there is one guard per directory (design §8.2). */
+  /** guard hook 是按 location 的，所以每个目录一个 guard（design §8.2）。 */
   guards: Map<string, Guard>;
 }
 
+/** `Symbol.for` 走全局注册表：各插件实例的模块注册表不同，普通模块变量对不上号。 */
 const KEY = Symbol.for("opencode-github-webhook.process-state");
 
+/** 取本进程的共享状态，首次访问时惰性创建。 */
 export function processState(): ProcessState {
   const holder = globalThis as unknown as Record<symbol, ProcessState | undefined>;
   let state = holder[KEY];
@@ -33,7 +34,7 @@ export function processState(): ProcessState {
   return state;
 }
 
-/** Test seam: forget the daemon and every registered guard. */
+/** 测试接缝：忘掉 daemon 与所有已登记的 guard。 */
 export function resetProcessState(): void {
   const holder = globalThis as unknown as Record<symbol, ProcessState | undefined>;
   delete holder[KEY];

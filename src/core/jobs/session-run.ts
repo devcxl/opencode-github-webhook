@@ -1,3 +1,5 @@
+// 所有 job 共用的会话执行器：激活闸门、按消息 id 等待回答、只纠正一轮、预算上限与失败映射，
+// 各 job handler 提供自己的 prompt、schema 与工作目录，其余机制都在这里统一。
 import type { Database } from "bun:sqlite";
 import type { z } from "zod";
 import type { Logger } from "../log.ts";
@@ -10,24 +12,24 @@ export interface ContractSessionDeps {
   runtime: BotSessionRuntime;
   logger: Logger;
   now?: () => number;
-  /** Test seam: how long to wait between cost checks. */
+  /** 测试接缝：两次成本检查之间的等待时长。 */
   budgetPollMs?: number;
 }
 
 export interface BudgetLimits {
   db: Database;
-  /** Task kind this session belongs to; the spend is recorded under it. */
+  /** 本会话所属的任务类型；消耗记在这个类型下。 */
   kind: string;
-  /** Stop a single session once it costs more than this. */
+  /** 单个会话消耗超过这个值就中止。 */
   perJobUsd: number;
-  /** Refuse to start a session once today's total has reached this. */
+  /** 当日总额达到这个值后拒绝新建会话。 */
   dailyUsd: number;
-  /** Companion ceilings in tokens, for providers that do not report cost. */
+  /** 配套的 token 上限，用于不上报成本的 provider。 */
   perJobTokens: number;
   dailyTokens: number;
 }
 
-/** Map the configured ceilings onto the runner's budget shape for one task kind. */
+/** 把配置的上限映射成执行器要的 budget 结构，绑定某一任务类型。 */
 export function budgetLimits(
   db: Database,
   kind: string,
@@ -48,23 +50,23 @@ export interface BudgetSpend {
   limitUsd: number;
   tokens: number;
   limitTokens: number;
-  /** Which ceiling was crossed, so the explanation can be specific. */
+  /** 被突破的是哪一道上限，好让说明写得具体。 */
   tripped: "usd" | "tokens";
 }
 
 export interface ContractSessionFailure {
-  /** Job outcome this failure maps to: a session timeout is worth retrying, the rest are not. */
+  /** 该失败映射到的 job outcome：会话超时值得重试，其余不值得。 */
   status: "failed" | "expired";
   reason: string;
   sessionId?: string;
 }
 
-/** Raised when an agent session did not deliver a usable answer; carries the job outcome it maps to. */
+/** agent 会话没给出可用回答时抛出；携带它对应的 job outcome。 */
 export class ContractSessionError extends Error {
   readonly status: "failed" | "expired";
   readonly reason: string;
   readonly sessionId: string | undefined;
-  /** Set for the budget stops, so callers can explain what happened. */
+  /** 只在预算中止时设置，好让调用方解释发生了什么。 */
   readonly spend?: BudgetSpend;
 
   constructor(failure: ContractSessionFailure & { spend?: BudgetSpend }, message: string) {
@@ -82,16 +84,16 @@ export interface ContractSessionInput<T> {
   jobId: string;
   title: string;
   agent: string;
-  /** Directory the session works in: a scratch directory or an isolated git worktree. */
+  /** 会话的工作目录：scratch 目录或隔离的 git worktree。 */
   directory: string;
   metadata: Record<string, unknown>;
   model?: ModelRef;
   timeoutMs: number;
   prompt: string;
-  /** Prompt for the single corrective round when the first answer misses the contract. */
+  /** 第一次回答不符合契约时，用于唯一一轮纠正的 prompt。 */
   retryPrompt: (errors: string[]) => string;
   schema: z.ZodType<T>;
-  /** When set, the session runs under the spend ceilings and its cost is recorded. */
+  /** 设置后会话就在消耗上限下运行，并把成本记账。 */
   budget?: BudgetLimits;
 }
 
@@ -107,25 +109,22 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Run one agent session that must answer with a JSON contract, with the machinery every job needs
- * and the details it must not get wrong:
+ * 运行一个必须以 JSON 契约作答的 agent 会话，内置每个 job 都需要、且不能出错的机制：
  *
- * - the **activation gate** before the first prompt, so the guard hooks are registered
- *   (docs/research §C15/C16) — failing closed instead of prompting unguarded;
- * - assistant text is awaited by **message id**, because the durable text event can arrive after
- *   the session reports itself idle (M2 finding);
- * - exactly **one** corrective round, then fail closed;
- * - the **budget ceilings** (design §9.5): today's total is checked before a session exists at all,
- *   and a running session is interrupted as soon as it costs more than one job may;
- * - failures are tagged with the job outcome they map to, so callers never re-derive it.
+ * - 首个 prompt 之前的**激活闸门**，确保 guard hooks 已注册
+ *   （docs/research §C15/C16）——拿不到就关闭失败，而不是无 guard 地发 prompt；
+ * - 等待 assistant 文本按**消息 id**，因为 durable 的文本事件可能晚于会话自报 idle（M2 发现）；
+ * - 只纠正**一轮**，再不合格就关闭失败；
+ * - **预算上限**（design §9.5）：会话还不存在时先查当日总额；运行中的会话一旦超过单 job 允许的消耗就被打断；
+ * - 失败都带上它对应的 job outcome，调用方不必再自行推导。
  */
 export async function runContractSession<T>(
   deps: ContractSessionDeps,
   input: ContractSessionInput<T>,
 ): Promise<ContractSessionResult<T>> {
   const now = deps.now ?? Date.now;
-  // Poll at most every five seconds, but keep the sample window proportional to the session's own
-  // timeout so a short budget still gets checked (tests, and cheap jobs with tight deadlines).
+  // 最多每五秒采样一次，但采样窗口与会话自身的超时成正比，短预算的会话也能被检查到
+  //（测试，以及截止时间紧的廉价 job）。
   const pollMs = deps.budgetPollMs ?? Math.min(DEFAULT_BUDGET_POLL_MS, Math.max(100, Math.floor(input.timeoutMs / 20)));
 
   if (input.budget) {
@@ -173,8 +172,8 @@ export async function runContractSession<T>(
     appendJobEvent(input.db, input.jobId, "prompted", undefined, now());
 
     /**
-     * While the session works, keep an eye on what it has spent: the poller resolves as soon as one
-     * job exceeds its ceiling, and otherwise stays pending so only the wait can settle the race.
+     * 会话干活期间盯着它花了多少：单个 job 一旦超限，轮询这一支立即返回；否则一直挂起，
+     * 让竞速只能由等待来决出胜负。
      */
     const waitUnderBudget = async (timeoutMs: number): Promise<"idle" | "timeout" | "budget"> => {
       const waitPromise = deps.runtime
@@ -249,6 +248,7 @@ export async function runContractSession<T>(
       });
       const previous = deps.runtime.lastAssistantMessageId(sessionId);
       await deps.runtime.prompt(sessionId, input.retryPrompt(parsed.errors));
+      // 纠正轮的等待上限压到 5 分钟（且不超过原超时）。
       await waitForAnswer(Math.min(input.timeoutMs, 5 * 60 * 1000), "retry");
       parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "", input.schema);
       if (!parsed.ok) {
@@ -261,6 +261,7 @@ export async function runContractSession<T>(
 
     return { value: parsed.value!, sessionId };
   } finally {
+    // 成败都记账：超时或被中止的会话同样花掉了钱（design §9.5）。
     if (input.budget) {
       const cost = await deps.runtime.cost(sessionId).catch(() => null);
       recordBudgetUsage(input.budget.db, {

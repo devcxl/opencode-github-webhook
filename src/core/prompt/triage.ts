@@ -1,6 +1,10 @@
 import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
 
+/**
+ * triage 链路的 prompt 构造：分类意图并给出标签，标签闭集由配置约束（design §7 W2）。
+ */
+
 export interface TriagePromptInput {
   repo: string;
   number: number;
@@ -9,9 +13,9 @@ export interface TriagePromptInput {
   author: string;
   authorAssociation: string;
   commentCount: number;
-  /** Labels that exist in the repository AND are declared in the config: the only ones we may apply. */
+  /** 仓库里已存在、且配置里也声明过的标签：这是唯一允许应用的集合。 */
   allowedLabels: { name: string; description?: string }[];
-  /** Labels already on the issue, so the answer does not repeat them. */
+  /** issue 现有标签，避免回答里重复。 */
   currentLabels: string[];
   minConfidence: number;
 }
@@ -23,7 +27,7 @@ const CONTRACT = `{
   "comment": "string or null: one short clarifying question, only when the issue cannot be judged without it"
 }`;
 
-/** Prompt contract for a triage job (design §5.3, §7 W2). */
+/** triage 作业的 prompt 契约（design §5.3、§7 W2）。 */
 export function buildTriagePrompt(input: TriagePromptInput): string {
   const allowed =
     input.allowedLabels.length > 0

@@ -1,3 +1,7 @@
+/**
+ * 插件装配层：每个 location 的 setup 在此读配置、解析凭证；第一个 location 负责搭起 daemon
+ * （数据库、worker 泵、HTTP 入口、对账、转发通道、控制面 RPC），其余 location 只注册本地的 guard。
+ */
 import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
 import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core/config.ts";
@@ -32,6 +36,7 @@ import { createReceiver } from "./receiver.ts";
 import { registerControlPlane } from "./rpc.ts";
 import { createSessionRuntime, type PluginSessionContext } from "./session-runtime.ts";
 
+/** 从配置指定的环境变量读 token；缺失时抛 ConfigError，让插件启动即失败。 */
 function resolveToken(config: Config): string {
   const token = process.env[config.github.tokenEnv];
   if (!token || token.length === 0) {
@@ -41,12 +46,11 @@ function resolveToken(config: Config): string {
 }
 
 /**
- * opencode loads a plugin instance per location and evaluates that instance's hooks for requests in
- * that location (docs/research §C15), and each instance has its own module registry — so the daemon
- * lives on `globalThis` (process-state.ts), not in a module variable. Three instances meant three
- * workers draining one queue and three listeners fighting for one port, seen live.
+ * opencode 按 location 加载插件实例，并只为该 location 的请求求值这个实例的 hook（docs/research
+ * §C15）；而每个实例有自己的模块注册表 —— 所以 daemon 挂在 `globalThis` 上（process-state.ts），
+ * 不放模块变量。三个实例意味着三个 worker 抢一条队列、三个监听器抢一个端口，实测见过。
  *
- * So: the first location builds the daemon, every location registers its own guard hooks.
+ * 因此：第一个 location 搭建 daemon，每个 location 注册自己的 guard hook。
  */
 
 export default Plugin.define({
@@ -81,7 +85,7 @@ export default Plugin.define({
         ownsSession: (sessionID) => runtime.ownsSession(sessionID),
       });
 
-    // Additional locations: only the guard is location-scoped, the daemon is already running.
+    // 额外的 location：只有 guard 是按 location 的，daemon 已经在跑了。
     const running = processState().daemon;
     if (running) {
       const guard = makeGuard(running.runtime);
@@ -98,17 +102,17 @@ export default Plugin.define({
     const dbPath = config.store.dbPath ?? defaultDbPath();
     const db = openDatabase(dbPath);
 
-    // One long-lived event subscription: the session domain has no message-read method, so the
-    // assistant text comes from `session.text.ended` (docs/research §C11).
+    // 一条常驻的事件订阅：session 域没有读取消息的方法，助手文本只能来自 `session.text.ended`
+    // （docs/research §C11）。
     const collector = createTextCollector();
     const events = new AbortController();
-    // Assigned a few lines below; the subscription starts before it so no event is missed.
+    // 下面几行才赋值；订阅先启动，免得漏掉事件。
     let guard: Guard | undefined;
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({ signal: events.signal })) {
           collector.handle(event as { type: string; data?: unknown });
-          // Permission asks can come from any location; the guard owning that directory answers.
+          // 权限请求可能来自任何 location；由拥有该目录的 guard 来应答。
           const payload = event as { location?: { directory?: string } };
           (guardFor(payload.location?.directory) ?? guard)?.handlePermissionAsked(event);
         }
@@ -126,14 +130,14 @@ export default Plugin.define({
     const github = createGitHubClient({ apiBase: config.github.apiBase, token, logger });
     const writes = createWriteQueue({ minIntervalMs: config.limits.writeMinIntervalMs, logger });
 
-    // The guardrail layer (design §8.2) is registered before anything can create a session, so the
-    // very first model request of a job already runs with the pruned tool set and the call gate.
+    // 护栏层（design §8.2）在任何东西能建 session 之前注册，所以 job 的第一次模型请求就已经在
+    // 裁剪过的工具集与调用闸门之下运行。
     guard = makeGuard(runtime);
     await guard.register();
     registerGuard(directory, guard);
 
-    // Publishing is the only code that writes branches and pull requests; it gets the push path
-    // from here so the workspace layer keeps owning "where do refs and worktrees live".
+    // 发布是唯一写分支和 PR 的代码；push 路径从这里注入，好让 workspace 层继续掌管
+    // "ref 与 worktree 住在哪里"。
     const publisher = createPublisher({
       config,
       github,
@@ -189,7 +193,7 @@ export default Plugin.define({
             worktreesRoot,
             logger,
           }),
-        // The test command runs repository code, so it must not see the daemon's credentials.
+        // 测试命令跑的是仓库自己的代码，所以不能让它看到 daemon 的凭证。
         runTests: ({ command, cwd }) =>
           runTestCommand({
             command,
@@ -212,8 +216,8 @@ export default Plugin.define({
 
     const receiver = createReceiver({ config, db, logger, secret });
     const loop = createWorkerLoop({ config, db, logger, handlers });
-    // Reconcile owns "what did we miss": it runs at load and then on a timer, and it only queues
-    // work whose kind has a handler in this process.
+    // reconcile 管的是"我们漏了什么"：加载时跑一次，之后按定时器跑；它只把本进程有 handler
+    // 的那些 kind 排进队列。
     const reconciler = createReconciler({
       config,
       db,
@@ -222,8 +226,8 @@ export default Plugin.define({
       availableKinds: Object.keys(handlers),
       isPaused: () => loop.paused,
     });
-    // The second ingress (ADR 0004): the plugin holds the event stream itself, so real-time
-    // deliveries need neither an external forwarder nor the listening port above.
+    // 第二条入口（ADR 0004）：插件自己持有事件流，于是实时 delivery 既不需要外部转发器，
+    // 也不需要上面那个监听端口。
     const channel = createForwardChannel({ config, db, logger, github, secret, token });
 
     receiver.start();
@@ -272,7 +276,7 @@ export default Plugin.define({
     processState().daemon = { runtime, stop, owner: directory };
 
     return async () => {
-      // Only the location that built the daemon tears it down; a secondary location never had one.
+      // 只有搭起 daemon 的那个 location 负责拆它；次要 location 从来没有 daemon。
       if (processState().daemon?.stop === stop) processState().daemon = undefined;
       await stop();
     };

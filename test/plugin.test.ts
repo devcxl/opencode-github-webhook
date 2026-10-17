@@ -7,13 +7,12 @@ import { processState, resetProcessState } from "../src/host/process-state.ts";
 import { tempDir } from "./helpers.ts";
 
 /**
- * The plugin assembly (plugin.ts): one daemon per process, one guard per location.
+ * 插件装配（plugin.ts）：每个进程一个 daemon，每个 location 一个 guard。
  *
- * opencode loads the plugin once per location and each load runs setup in a fresh module registry,
- * so this is the seam where "did the daemon get built zero, one or three times" is decided — the
- * bug this shape exists to prevent (process-state.ts). Everything network-facing is switched off
- * in the config (listen, forward, reconcile), so the test exercises the real setup without a port,
- * a webhook or a GitHub call.
+ * opencode 对每个 location 加载一次插件，而每次加载都在全新的 module registry 里跑 setup，所以这里
+ * 正是"daemon 到底建了零次、一次还是三次"的分界点——这个形状就是为了防住那个 bug（process-state.ts）。
+ * 配置里所有联网入口都已关掉（listen、forward、reconcile），因此测试跑的是真实装配，却不需要端口、
+ * webhook 或 GitHub 调用。
  */
 
 const ENV_KEY = "GHW_GITHUB_TOKEN";
@@ -40,8 +39,8 @@ function fakeCtx(directory: string, configPath: string) {
   const ctx = {
     options: { configPath },
     location: { directory },
-    // The real subscription is a long-lived async iterable; ending it immediately is enough here,
-    // because nothing in assembly depends on receiving an event.
+    // 真实订阅是一个长期存活的 async iterable；这里立即结束就够了，
+    // 因为装配过程中没有任何环节依赖收到事件。
     event: { subscribe: async function* () {} },
     session: {
       create: async () => ({ id: "ses_plugin_test" }),
@@ -98,8 +97,7 @@ describe("plugin assembly", () => {
     expect(guardLocations()).toEqual([locA]);
     expect(a.state.rpcRegistrations).toBe(1);
 
-    // A second location registers its own guard only; the daemon is not rebuilt, and the control
-    // plane stays registered exactly once.
+    // 第二个 location 只注册自己的 guard；daemon 不会重建，control plane 也仍然只注册一次。
     const b = fakeCtx(locB, configPath);
     const disposeB = await setup(b.ctx);
     expect(processState().daemon).toBe(daemon);

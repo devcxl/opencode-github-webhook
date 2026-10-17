@@ -2,6 +2,12 @@ import { issueBodyHash, readyKey, reviewKey, triageKey } from "../business-keys.
 import type { Config } from "../config.ts";
 import { KIND_PRIORITY } from "../store/jobs.ts";
 
+/**
+ * 纯路由：一条 webhook 事件 + 动作 → 任务种类与幂等键，或一个 `none` 与理由（design §6）。
+ * 无 I/O、无副作用，所有过滤分支都必须给出可落库的 reason。
+ */
+
+/** 路由的输入：事件、动作、原始 payload 与配置。 */
 export interface RouteRequest {
   event: string;
   action: string | null;
@@ -9,6 +15,7 @@ export interface RouteRequest {
   config: Config;
 }
 
+/** 路由结果：要么一个可入队的任务，要么 `kind:"none"` 加理由（会落成 outcome:"ignored"）。 */
 export type RouteResult =
   | {
       kind: "review" | "triage" | "ready";
@@ -49,7 +56,7 @@ function readPullFacts(payload: Record<string, unknown>, repo: string): PullFact
   if (typeof headSha !== "string" || headSha.length === 0) return null;
 
   const headRepo = pull.head?.repo?.full_name;
-  // A deleted fork leaves head.repo null; without an explicit fork exemption we treat that as untrusted.
+  // fork 被删后 head.repo 为 null；没有显式的 fork 豁免，就按不可信处理。
   const fromFork = typeof headRepo !== "string" || headRepo !== repo;
   const additions = typeof pull.additions === "number" ? pull.additions : null;
   const deletions = typeof pull.deletions === "number" ? pull.deletions : null;
@@ -76,7 +83,7 @@ function readIssueFacts(payload: Record<string, unknown>): IssueFacts | null {
   if (!issue || typeof issue.number !== "number") return null;
   return {
     number: issue.number,
-    // "Every pull request is an issue": without this check a PR would be triaged as an issue.
+    // "每个 PR 都是 issue"：没有这道检查，PR 会被当成 issue 送去 triage。
     isPullRequest: issue.pull_request !== undefined && issue.pull_request !== null,
     authorAssociation: typeof issue.author_association === "string" ? issue.author_association : "NONE",
     bodyHash: issueBodyHash(String(issue.title ?? ""), String(issue.body ?? "")),
@@ -106,7 +113,7 @@ function routeReview(payload: Record<string, unknown>, action: string, repo: str
     repo,
     targetNumber: facts.number,
     headSha: facts.headSha,
-    // Layer 2 of the idempotency model: one review per (repo, PR, head sha) — design §9.2.
+    // 幂等模型的第二层：同一 (repo, PR, head sha) 只评审一次——design §9.2。
     dedupeKey: reviewKey(repo, facts.number, facts.headSha),
     priority: KIND_PRIORITY.review ?? 20,
     reason: action,
@@ -114,9 +121,8 @@ function routeReview(payload: Record<string, unknown>, action: string, repo: str
 }
 
 /**
- * The `ready` label is a maintainer's authorisation to work on an issue (design §8.1). Who applied
- * it is checked inside the job against the repository's real permissions — a webhook payload names
- * the labeler but does not say what rights they hold, and payload fields are attacker-controlled.
+ * `ready` 标签是维护者对"可以开工"的授权（design §8.1）。是谁打的标签由作业内部对照仓库真实权限来核——
+ * webhook payload 只点名打标签者，不说他持有什么权限，而 payload 字段本就是攻击者可控的。
  */
 function routeReady(payload: Record<string, unknown>, action: string, repo: string, config: Config): RouteResult | null {
   if (action !== "labeled") return null;
@@ -140,8 +146,7 @@ function routeReady(payload: Record<string, unknown>, action: string, repo: stri
     repo,
     targetNumber: issue.number,
     headSha: null,
-    // A new hash means the issue changed, i.e. the earlier authorisation no longer describes this
-    // text and re-labelling should produce a fresh piece of work.
+    // hash 变了说明 issue 已改：先前的授权不再描述这段文本，重新打标签就该产出新的一件工作。
     dedupeKey: readyKey(repo, issue.number, issueBodyHash(String(issue.title ?? ""), String(issue.body ?? ""))),
     priority: KIND_PRIORITY.ready ?? 30,
     reason: `labeled:${repoConfig.ready.label}`,
@@ -169,7 +174,7 @@ function routeTriage(payload: Record<string, unknown>, action: string, repo: str
     repo,
     targetNumber: facts.number,
     headSha: null,
-    // The body hash makes an edit a new piece of work while a replayed delivery stays a duplicate.
+    // 正文 hash 让"编辑"成为新工作，而重放的投递仍是重复。
     dedupeKey: triageKey(repo, facts.number, facts.bodyHash),
     priority: KIND_PRIORITY.triage ?? 10,
     reason: action,
@@ -177,11 +182,11 @@ function routeTriage(payload: Record<string, unknown>, action: string, repo: str
 }
 
 /**
- * Pure routing decision (design §6). M2 adds the triage path; M3 adds `ready` (implement/reply).
+ * 纯路由决策（design §6）。M2 加入 triage 路径；M3 加入 `ready`（implement/reply）。
  */
 export function route(request: RouteRequest): RouteResult {
   const { event, action, payload, config } = request;
-  // Event first: "we do not handle this event" is the more useful answer than anything below it.
+  // 先判事件："这个事件我们不处理"比下面任何理由都更有用。
   if (event !== "pull_request" && event !== "issues") {
     return { kind: "none", reason: `event-not-handled:${event || "unknown"}` };
   }

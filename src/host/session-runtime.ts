@@ -3,7 +3,7 @@ import { agentPermissions, toolPolicyFor, type BotAgents } from "../core/policy/
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../core/session/runtime.ts";
 import type { TextCollector } from "../core/session/text-collector.ts";
 
-/** The slice of the plugin context this runtime needs (kept structural for testability). */
+/** 本 runtime 需要的插件上下文切片（保持结构化，便于测试）。 */
 export interface PluginSessionContext {
   session: {
     create(input: Record<string, unknown>): Promise<unknown>;
@@ -15,6 +15,7 @@ export interface PluginSessionContext {
   plugin: { list(input?: Record<string, unknown>): Promise<unknown> };
 }
 
+/** plugin.list 响应中本模块用到的字段。 */
 interface PluginListPayload {
   data?: { id?: string; state?: { status?: string } }[];
 }
@@ -24,24 +25,23 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Bridges the generic job runtime to the opencode plugin API.
+ * 把通用的 job runtime 桥接到 opencode 插件 API。
  *
- * The activation gate uses `plugin.list({ location })`: the query itself is what loads the plugin
- * instance for a location, and it also tells us whether that instance registered its guard hooks
- * (docs/research §C4/C15/C16).
+ * 激活闸门用 `plugin.list({ location })`：这个查询本身就会加载该 location 的插件实例，同时告诉
+ * 我们那个实例是否注册了 guard hook（docs/research §C4/C15/C16）。
  */
 export function createSessionRuntime(options: {
   ctx: PluginSessionContext;
   collector: TextCollector;
   logger: Logger;
-  /** Agent ids per role: session permissions are derived from the agent that will run (design §8.2). */
+  /** 各角色的 agent id：session 权限按将要运行的 agent 推导（design §8.2）。 */
   botAgents: BotAgents;
   pluginId?: string;
 }): BotSessionRuntime {
   const { ctx, collector, logger } = options;
   const pluginId = options.pluginId ?? "github-webhook";
-  /** Every session this plugin ever created. Kept (not just live ones) so a late permission ask
-   * from a finished session is still rejected instead of waiting forever. */
+  /** 本插件创建过的全部 session。保留已结束的，是因为来自它们的迟到权限请求也要被拒绝，
+   * 而不是永远等下去。 */
   const botSessions = new Set<string>();
 
   async function isLocationActive(directory: string): Promise<boolean> {
@@ -52,7 +52,7 @@ export function createSessionRuntime(options: {
 
   return {
     async createSession(input: CreateSessionInput) {
-      // The guard policy travels with the agent id, not with each job: one table, one place.
+      // guard 策略跟着 agent id 走，而不是每个 job 各带一份：一张表，一处维护。
       const policy = toolPolicyFor(input.agent, options.botAgents);
       const info = (await ctx.session.create({
         title: input.title,
@@ -67,6 +67,10 @@ export function createSessionRuntime(options: {
       return { id: info.id };
     },
 
+    /**
+     * 护栏激活闸门（design §5.2）：轮询 `plugin.list` 直到本插件在该目录 active 才允许 prompt。
+     * 超时返回 false —— 调用方必须放弃这次会话，而不是在没有 guard 的情况下继续。
+     */
     async ensureLocationActive(directory, gateOptions) {
       const timeoutMs = gateOptions?.timeoutMs ?? 5000;
       const pollMs = gateOptions?.pollMs ?? 250;
@@ -118,10 +122,12 @@ export function createSessionRuntime(options: {
       }
     },
 
+    /** 最近一条助手消息的 id，作为 `waitForAssistantText` 的基线。 */
     lastAssistantMessageId(sessionID) {
       return collector.latest(sessionID)?.assistantMessageID ?? null;
     },
 
+    /** 等一条新助手文本（消息 id 不等于 `since`）；超时记日志并返回 null。 */
     async waitForAssistantText(sessionID, textOptions) {
       const since = textOptions?.since ?? null;
       const graceMs = textOptions?.graceMs ?? 5000;
@@ -138,6 +144,7 @@ export function createSessionRuntime(options: {
       }
     },
 
+    /** 会话累计成本与 token 数；拿不到会话信息时返回 null。 */
     async cost(sessionID) {
       const info = (await ctx.session.get({ sessionID })) as {
         cost?: number;
@@ -150,6 +157,7 @@ export function createSessionRuntime(options: {
       };
     },
 
+    /** 该 session 是否由本插件创建（含已结束的）：权限兜底据此决定要不要介入。 */
     ownsSession(sessionID) {
       return botSessions.has(sessionID);
     },

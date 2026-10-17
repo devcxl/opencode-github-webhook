@@ -11,36 +11,39 @@ import {
 } from "../core/policy/tools.ts";
 
 /**
- * The outermost guardrail layer (design §8.2): what the three bot agents may see and do.
+ * 最外层护栏（design §8.2）：三个 bot agent 能看什么、能做什么。
  *
- * Three places, all of them decided by the pure table in `core/policy/tools.ts`:
- * 1. `agent.transform` — hides the agents and gives them their permissions and system preamble;
- * 2. the session `context` hook — prunes the tool set *before the model request* and states that
- *    everything it reads is untrusted data;
- * 3. the tool `execute.before` hook and the permission `evaluate` hook — block a call that would
- *    read credentials, reach the network or write outside the worktree.
+ * 三处，全部由 `core/policy/tools.ts` 里的纯表决定：
+ * 1. `agent.transform` —— 隐藏 agent，并给它们权限与系统前言；
+ * 2. session `context` hook —— 在**模型请求之前**裁掉多余工具，并声明它读到的一切都是不可信数据；
+ * 3. tool `execute.before` hook 与 permission `evaluate` hook —— 拦下会读凭证、触网或在 worktree
+ *    之外写入的调用。
  *
- * A permission ask that still happens (any path we did not foresee) is rejected: an unattended
- * session must never wait for an answer that nobody will give (M2 finding).
+ * 仍然发生的权限 ask（任何我们没预见到的路径）一律拒绝：无人值守的 session 绝不能等待一个
+ * 没人会给出的答复（M2 发现）。
  */
 
+/** plugin editor 暴露的 agent 切片：只碰这三个字段。 */
 interface GuardAgent {
   hidden?: boolean;
   system?: string;
   permissions?: unknown;
 }
 
+/** agent 编辑器：按 id 读取与就地修改（插件不能新建 agent）。 */
 export interface GuardAgentEditor {
   get(id: string): GuardAgent | undefined;
   update(id: string, update: (agent: GuardAgent) => void): void;
 }
 
+/** 会话 `context` hook 的事件：本次请求的 agent、system 消息与候选工具集。 */
 export interface GuardSessionContext {
   agent: string;
   system: { type: "text"; text: string }[];
   tools: Record<string, unknown>;
 }
 
+/** 工具 `execute.before` hook 的事件：即将执行的一次工具调用。 */
 export interface GuardToolCall {
   tool: string;
   sessionID: string;
@@ -50,6 +53,7 @@ export interface GuardToolCall {
   input: unknown;
 }
 
+/** 权限 `evaluate` hook 的事件：可写 effect/message 就地改判。 */
 export interface GuardPermissionEvaluation {
   sessionID: string;
   agent?: string;
@@ -60,7 +64,7 @@ export interface GuardPermissionEvaluation {
   metadata?: Record<string, unknown>;
 }
 
-/** The slice of the plugin context the guard needs (structural, so tests need no host). */
+/** guard 需要的插件上下文切片（结构化类型，测试时不需要真宿主）。 */
 export interface GuardContext {
   agent: { transform(callback: (editor: GuardAgentEditor) => void): Promise<unknown> };
   session: { hook(name: "context", callback: (event: GuardSessionContext) => void | Promise<void>): Promise<unknown> };
@@ -71,38 +75,49 @@ export interface GuardContext {
   };
 }
 
+/** guard 的计数器与快照证据，聚合后经控制面暴露。 */
 export interface GuardStats {
-  /** Last observed tool set per agent, after pruning: the snapshot evidence. */
+  /** 裁剪后各 agent 最后观察到的工具集：快照证据。 */
   kept: Record<string, string[]>;
+  /** 各 agent 被剪掉的工具（只有确实剪掉时才有条目）。 */
   pruned: Record<string, string[]>;
+  /** 被 execute.before 拦下的调用次数。 */
   blocked: number;
+  /** 拦截原因计数。 */
   blockedReasons: Record<string, number>;
-  /** Permission requests the fallback rejected (should stay at whatever the guard could not prevent). */
+  /** 兜底拒绝掉的权限请求数（应当停在 guard 没能预防的那些上）。 */
   rejectedAsks: number;
+  /** 已完成加固的 agent id。 */
   hardened: string[];
+  /** 配置缺失、无法加固的 agent id。 */
   missingAgents: string[];
 }
 
+/** 外层护栏：agent 加固、上下文裁剪、调用拦截与权限兜底。 */
 export interface Guard {
-  /** Registers every hook. Called once, early in setup, before any session can exist. */
+  /** 注册全部 hook。setup 早期调用一次，早于任何 session 存在。 */
   register(): Promise<void>;
-  /** Releases the hook registrations (setup can run again for another location). */
+  /** 释放 hook 注册（setup 可能为另一个 location 再跑一次）。 */
   dispose(): Promise<void>;
   stats(): GuardStats;
   /**
-   * Event fallback for permission requests. Only this plugin's own sessions are touched; the
-   * user's interactive sessions keep asking as usual.
+   * 权限请求的事件兜底。只碰本插件自己的 session；用户自己的交互 session 照常询问。
    */
   handlePermissionAsked(event: unknown): void;
 }
 
+/** 用来判断 UNTRUSTED_CONTENT_NOTICE 是否已经注入过的标记。 */
 const NOTICE_MARKER = "untrusted external data: issue and pull request text";
 
+/**
+ * 建 guard 实例。`allowedWriteRoots` 之外的写入、读凭证与触网的调用都会被拦下；
+ * `ownsSession` 决定哪些 session 归本插件管（决定权限兜底是否介入）。
+ */
 export function createGuard(options: {
   ctx: GuardContext;
   agents: BotAgents;
   logger: Logger;
-  /** Roots a file-writing agent may touch (its worktree); writes elsewhere are blocked. */
+  /** 可写文件的 agent 能碰的根目录（它自己的 worktree）；写到别处会被拦。 */
   allowedWriteRoots: readonly string[];
   homeDir?: string;
   ownsSession: (sessionID: string) => boolean;
@@ -118,7 +133,7 @@ export function createGuard(options: {
     missingAgents: [],
   };
 
-  /** Agents whose tool set has been measured once (the interesting log happens on the first). */
+  /** 工具集已被测量过一次的 agent（有意思的日志只发生在第一次）。 */
   const loggedSets = new Set<string>();
 
   const counts = (reason: string) => {
@@ -137,9 +152,8 @@ export function createGuard(options: {
             logger.error("guard cannot harden an agent that is not in the opencode config", {
               agent: agentId,
               role,
-              // A plugin cannot define agents, only edit the ones the config declares, so the only
-              // honest failure is to say exactly what is missing. Jobs that would use this agent
-              // cannot start at all, which is the loud failure the design asks for.
+              // 插件不能定义 agent，只能改配置里声明的那些，所以唯一诚实的失败方式就是说清缺了什么。
+              // 要用这个 agent 的 job 根本起不来，这正是设计要的那种响亮失败。
               fix: `define "${agentId}" under "agent" in opencode.json (or point config.agents.${role} at one)`,
             });
           }
@@ -162,18 +176,18 @@ export function createGuard(options: {
   async function registerContextHook(): Promise<unknown> {
     return await ctx.session.hook("context", (event) => {
       const policy = toolPolicyFor(event.agent, agents);
-      if (!policy) return; // not one of ours: never touch the user's own sessions
+      if (!policy) return; // 不是我们的 agent：绝不碰用户自己的 session
       try {
         const tools = event.tools ?? {};
         const present = Object.keys(tools);
         const removed = toolsToDelete(policy, present);
         for (const id of removed) delete tools[id];
-        // Sorted so the status output and the acceptance evidence are stable between runs.
+        // 排序是为了让状态输出与验收证据在多次运行之间稳定。
         const kept = Object.keys(tools).sort();
         stats.kept[event.agent] = kept;
         if (removed.length > 0) stats.pruned[event.agent] = removed;
-        // The first request per agent is logged in full: what the host actually offers is the
-        // ground truth the whitelist is measured against, and drift has to be visible somewhere.
+        // 每个 agent 的首次请求完整记日志：宿主实际提供什么，是白名单据以校准的地面事实，
+        // 漂移必须在某处可见。
         if (!loggedSets.has(event.agent)) {
           loggedSets.add(event.agent);
           logger.info("guard measured the tool set of this agent", {
@@ -196,7 +210,7 @@ export function createGuard(options: {
           system.push({ type: "text", text: UNTRUSTED_CONTENT_NOTICE });
         }
       } catch (error) {
-        // A guard hook that throws would break the very session it is supposed to protect.
+        // 抛错的 guard hook 会弄坏它本该保护的那个 session。
         logger.error("guard context hook failed", {
           agent: event.agent,
           eventKeys: Object.keys(event as object),
@@ -291,7 +305,7 @@ export function createGuard(options: {
       if (payload?.type !== "permission.asked") return;
       const data = payload.data;
       if (!data?.sessionID || !data.id) return;
-      if (!options.ownsSession(data.sessionID)) return; // the user's own sessions keep their prompt
+      if (!options.ownsSession(data.sessionID)) return; // 用户自己的 session 保留它们的询问
       stats.rejectedAsks += 1;
       logger.warn("guard rejected a permission request in an unattended session", {
         sessionID: data.sessionID,

@@ -1,15 +1,13 @@
 /**
- * Inline review comments are addressed by file + line + side (GitHub accepts `line`/`side`
- * directly; the legacy `position` field is not used). GitHub rejects a comment on a line that is
- * not part of the diff, so we compute the commentable line numbers from the patch first and
- * degrade anything that does not fit (design §5.4).
+ * 行内评论按"文件 + 行号 + 侧"定位（GitHub 直接支持 `line`/`side`，旧版 `position` 字段不用）。
+ * 落在 diff 之外的行会被 GitHub 拒绝，所以先从 patch 算出可评论行号，装不下的评论一律降级（design §5.4）。
  */
 
 const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 /**
- * New-file line numbers that appear inside the patch hunks (added lines and context lines).
- * These are exactly the lines a RIGHT-side review comment may target.
+ * patch 各 hunk 内出现的新版本文件行号（新增行与上下文行）。
+ * 这些正是 RIGHT 侧行内评论唯一能落下的行。
  */
 export function commentableLines(patch: string | null | undefined): Set<number> {
   const lines = new Set<number>();
@@ -25,9 +23,9 @@ export function commentableLines(patch: string | null | undefined): Set<number> 
       continue;
     }
     if (!inHunk) continue;
-    if (raw === "") continue; // trailing newline artifact: not a real line
+    if (raw === "") continue; // 尾部换行留下的空串：不是真实行
     if (raw.startsWith("\\")) continue; // "\ No newline at end of file"
-    if (raw.startsWith("-")) continue; // removed line: only exists on the old side
+    if (raw.startsWith("-")) continue; // 删除行：只存在于旧版本一侧
 
     lines.add(newLine);
     newLine += 1;
@@ -35,7 +33,7 @@ export function commentableLines(patch: string | null | undefined): Set<number> 
   return lines;
 }
 
-/** Compact "1-3, 7, 9-12" rendering of a line set, used to tell the agent which lines are valid. */
+/** 把行号集合压成 "1-3, 7, 9-12" 这种紧凑写法，用来告诉 agent 哪些行有效。 */
 export function formatLineRanges(lines: ReadonlySet<number>): string {
   const sorted = [...lines].sort((a, b) => a - b);
   const parts: string[] = [];
@@ -55,18 +53,20 @@ export function formatLineRanges(lines: ReadonlySet<number>): string {
   return parts.join(", ");
 }
 
+/** 一条行内评论的落点。side 这里只保留 RIGHT：LEFT 侧（旧版本行号）本插件不使用。 */
 export interface CommentLocation {
   path: string;
   line: number;
   side: "LEFT" | "RIGHT";
 }
 
+/** 定位结果：能贴到 diff 上的评论，与必须降级的评论。 */
 export interface LocateResult<T extends CommentLocation> {
   located: T[];
   dropped: T[];
 }
 
-/** Keep only the comments that can actually be attached to the diff. */
+/** 只留下真正能贴到 diff 上的评论。 */
 export function partitionCommentable<T extends CommentLocation>(
   comments: readonly T[],
   patches: Map<string, string | null | undefined>,

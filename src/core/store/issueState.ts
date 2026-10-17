@@ -1,5 +1,11 @@
 import type { Database } from "bun:sqlite";
 
+/**
+ * issue_state 读写：把 W2（triage）的结论——intent / confidence / body hash——落库，
+ * 供 W3（`ready`）与分类缓存复用（design §4）。
+ */
+
+/** 一个 issue 的 triage 结论；`bodyHash` 用来判断正文是否已经变过。 */
 export interface IssueState {
   repo: string;
   number: number;
@@ -30,8 +36,8 @@ function toIssueState(row: IssueStateRow): IssueState {
 }
 
 /**
- * The only bridge from W2 (triage) to W3 (`ready`): the intent decided while triaging is what
- * decides whether a `ready` issue gets implemented or answered (design §4).
+ * W2（triage）到 W3（`ready`）之间唯一的桥：triage 判出的 intent 决定一个 `ready` issue
+ * 是走 implement 还是走答复（design §4）。
  */
 export function upsertIssueState(
   db: Database,
@@ -48,16 +54,16 @@ export function upsertIssueState(
   );
 }
 
+/** 读某个 issue 的 triage 结论；没有记录返回 null（表示还没 triage 过）。 */
 export function getIssueState(db: Database, repo: string, number: number): IssueState | null {
   const row = db.query("select * from issue_state where repo = ? and number = ?").get(repo, number) as IssueStateRow | null;
   return row ? toIssueState(row) : null;
 }
 
 /**
- * Cost guard support: how many jobs of a kind this repository actually started since a timestamp.
- * Jobs still waiting in the queue are excluded on purpose — otherwise a burst of issues would
- * compare the whole burst against the cap and refuse every one of them, including the first ones
- * that the cap is meant to allow.
+ * 成本闸门的支撑数据：一个仓库从某时刻起真正开始过多少个某类 job。
+ * 仍在排队的 job 被刻意排除——否则一波 issue 会把整波量拿去和上限比，连上限本来允许的
+ * 头几个都会被拒掉。
  */
 export function countStartedJobsSince(
   db: Database,

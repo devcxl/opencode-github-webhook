@@ -4,19 +4,18 @@ import { planReconciliation, type ReconcileSnapshot } from "../src/core/reconcil
 import { route } from "../src/core/router/route.ts";
 
 /**
- * The dedupe key is the business identity of a piece of work (design §9.2) and a persisted
- * contract: the webhook router and the reconcile planner must build the *same bytes* for the same
- * work, or a reconcile cycle would queue a duplicate of a job that already exists.
+ * dedupe key 是一项工作的业务身份（design §9.2），也是一份持久化契约：webhook router 与 reconcile
+ * planner 必须为同一项工作构造出*完全相同的字节*，否则一轮 reconcile 会把已存在的 job 重复入队。
  *
- * These tests pin both properties: the exact format (golden strings, so no refactor can change it
- * silently) and the agreement between the two construction sites.
+ * 这些测试同时钉住两点：精确格式（用金样字符串，任何重构都不能悄悄改动它），以及两处构造点的
+ * 一致性。
  */
 
 const REPO = "devcxl/xxxxxxxx";
 const HEAD_SHA = "abc123";
 const ISSUE_TITLE = "App crashes on empty input";
 const ISSUE_BODY = "Steps: open the app, press Run, it crashes.";
-/** Golden value: sha256(`${title}\n\n${body}`) truncated to 16 hex characters. */
+/** 金样值：sha256(`${title}\n\n${body}`) 截断为 16 个十六进制字符。 */
 const ISSUE_HASH = "ee826bf1280bf6a0";
 
 const config = validateConfig({ repos: { [REPO]: {} } });

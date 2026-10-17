@@ -1,6 +1,10 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+/**
+ * XDG 路径解析：状态目录与配置目录的唯一出处；env 可注入，便于测试隔离。
+ */
+
 const APP_DIR = "opencode-github-webhook";
 
 function xdgDir(env: NodeJS.ProcessEnv, variable: string, fallbackSegments: string[]): string {
@@ -9,24 +13,27 @@ function xdgDir(env: NodeJS.ProcessEnv, variable: string, fallbackSegments: stri
   return join(base, APP_DIR);
 }
 
-/** Durable state (queue database, worktrees). Design §4. */
+/** 持久状态目录（队列数据库、worktree）。Design §4。 */
 export function stateDir(env: NodeJS.ProcessEnv = process.env): string {
   return xdgDir(env, "XDG_STATE_HOME", [".local", "state"]);
 }
 
+/** 队列数据库 ghw.db 的路径。 */
 export function defaultDbPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "ghw.db");
 }
 
+/** 隔离 worktree 的父目录，结构为 <owner>__<repo>/<jobId>。 */
 export function worktreesDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "worktrees");
 }
 
-/** Text-only sessions (triage) run in a throwaway directory: no repository code is needed. */
+/** 纯文本会话（triage）跑在一次性目录里：不需要仓库代码。 */
 export function scratchDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "scratch");
 }
 
+/** 配置文件的默认路径（XDG_CONFIG_HOME 下）。 */
 export function defaultConfigPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(xdgDir(env, "XDG_CONFIG_HOME", [".config"]), "config.json");
 }

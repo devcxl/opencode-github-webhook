@@ -1,10 +1,15 @@
+/**
+ * 结构化日志：每条消息一行 JSON，按字段名做敏感值脱敏，默认只写 stdout（design §10）。
+ */
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 const LEVEL_ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
-/** Field names whose values must never reach the log (design §5.5 凭证纪律). */
+/** 值绝不能进日志的字段名（design §5.5 凭证纪律）。 */
 const SENSITIVE_KEY = /(token|secret|password|authorization|privatekey)/i;
 
+/** 结构化 logger：level 是输出下限，child 在其上合并固定字段。 */
 export interface Logger {
   debug(message: string, fields?: Record<string, unknown>): void;
   info(message: string, fields?: Record<string, unknown>): void;
@@ -15,11 +20,12 @@ export interface Logger {
 
 export interface LoggerOptions {
   level?: LogLevel;
-  /** Overridden in tests to capture lines instead of writing to stdout. */
+  /** 测试里覆盖它来捕获日志行，而不是写 stdout。 */
   write?: (line: string) => void;
   base?: Record<string, unknown>;
 }
 
+/** Error 经 JSON.stringify 只会变成 {}，留下 name/message 才有诊断价值。 */
 function redact(value: unknown): unknown {
   if (value instanceof Error) return { name: value.name, message: value.message };
   return value;
@@ -33,6 +39,7 @@ function redactFields(fields: Record<string, unknown>): Record<string, unknown> 
   return out;
 }
 
+/** 创建 logger；base 字段会并入每一行输出（先于调用点的字段，可被覆盖）。 */
 export function createLogger(options: LoggerOptions = {}): Logger {
   const level = options.level ?? "info";
   const write = options.write ?? ((line: string) => process.stdout.write(line + "\n"));

@@ -54,7 +54,7 @@ function makeConfig(dryRun = false): Config {
   return validateConfig({ dryRun, repos: { [REPO]: { baseBranch: "main" } } });
 }
 
-/** A real push path against the fixture's bare repository. */
+/** 走真实 push 路径，推到 fixture 的裸仓库上。 */
 function makePublisher(
   fixture: Awaited<ReturnType<typeof makeGitFixture>>,
   dryRun = false,
@@ -112,8 +112,8 @@ describe("publisher: pushing and opening the draft pull request", () => {
   test("pushes our branch, leaves the base alone and opens a draft pull request", async () => {
     const fixture = await makeGitFixture();
     const sha = await makeBranch(fixture, "gh-bot/issue-3", "src/fix.ts", "export const guard = true;\n");
-    // The fixture's local clone is ahead of its remote, so the honest check is "the remote's base
-    // branch is exactly what it was before we published".
+    // fixture 的本地 clone 领先于它的 remote，所以诚实的检查是"remote 的 base 分支
+    // 与我们发布之前完全一致"。
     const remoteBaseBefore = (
       await runGitOrThrow(["ls-remote", "--heads", `file://${fixture.remote}`, "main"], { cwd: fixture.clone })
     ).stdout.trim();
@@ -122,7 +122,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
     const result = await makePublisher(fixture).publish(publishInput(fixture));
 
     expect(result).toMatchObject({ outcome: "published", prNumber: 42 });
-    // The branch is on the remote; the base branch is untouched.
+    // 分支已经在 remote 上；base 分支没被动过。
     const remoteHeads = await runGitOrThrow(["ls-remote", "--heads", `file://${fixture.remote}`], { cwd: fixture.clone });
     expect(remoteHeads.stdout).toContain("refs/heads/gh-bot/issue-3");
     expect(remoteHeads.stdout).toContain(remoteBaseBefore);
@@ -137,7 +137,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
     expect(String(body.body)).toContain("3 files changed, 40 insertions(+)");
     expect(String(body.body)).toContain("12345 tokens");
     expect(String(body.body)).toContain("会话 ses_1");
-    // Never, under any circumstance, a merge.
+    // 任何情况下都不允许出现 merge。
     expect(calls.some((call) => /merge|auto_merge/i.test(call.url))).toBe(false);
     expect(String(body.title) + String(body.body)).not.toContain("merge");
     void sha;
@@ -155,13 +155,13 @@ describe("publisher: pushing and opening the draft pull request", () => {
     expect(result).toMatchObject({ outcome: "pr-exists", prUrl: `https://github.com/${REPO}/pull/11` });
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
     const remoteHeads = await runGitOrThrow(["ls-remote", "--heads", `file://${fixture.remote}`], { cwd: fixture.clone });
-    expect(remoteHeads.stdout).not.toContain("gh-bot/issue-3"); // nothing was pushed either
+    expect(remoteHeads.stdout).not.toContain("gh-bot/issue-3"); // 同样什么都没推上去
   });
 
   test("never forces: a diverged remote branch is refused instead of overwritten", async () => {
     const fixture = await makeGitFixture();
     await makeBranch(fixture, "gh-bot/issue-3", "src/ours.ts", "export const ours = 1;\n");
-    // Someone else already published that branch name with different content.
+    // 别人已经用同一个分支名发布过内容不同的提交。
     const other = tempDir("ghw-other-");
     await runGitOrThrow(["clone", `file://${fixture.remote}`, other], { cwd: tempDir("ghw-clone-root-") });
     await runGitOrThrow(["checkout", "-B", "gh-bot/issue-3"], { cwd: other });
@@ -186,7 +186,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
     const theirsAfter = (
       await runGitOrThrow(["ls-remote", "--heads", `file://${fixture.remote}`, "gh-bot/issue-3"], { cwd: fixture.clone })
     ).stdout.trim();
-    expect(theirsAfter).toBe(theirsBefore); // their work is intact
+    expect(theirsAfter).toBe(theirsBefore); // 对方的工作完好无损
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
   });
 
@@ -217,7 +217,7 @@ describe("publisher: comments", () => {
     expect(String(posted.body.body)).toContain("gh-bot/issue-3");
     expect(String(posted.body.body)).toContain("<!-- ghw:job-1:ack -->");
 
-    // A retried job finds its own marker and stays quiet.
+    // 重试的 job 找到自己的标记后就保持沉默。
     reset({ comments: [{ id: 1, body: "earlier\n<!-- ghw:job-1:ack -->", user: { login: "devcxl" } }] });
     expect(await publisher.acknowledge({ repo: REPO, number: ISSUE, jobId: "job-1", branch: "gh-bot/issue-3" })).toBe(false);
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
@@ -233,11 +233,11 @@ describe("publisher: comments", () => {
     await publisher.notice({ ...issue, result: { outcome: "needs_info", branch: null, summary: "缺信息", answer: null, blockers: ["版本？"] } });
 
     const posts = calls.filter((call) => call.method === "POST");
-    expect(posts).toHaveLength(2); // one acknowledgement, one notice — same job, different markers
+    expect(posts).toHaveLength(2); // 一条受理、一条结果通知——同一个 job，标记不同
     expect(String(posts[0]!.body.body)).toContain("<!-- ghw:job-1:ack -->");
     expect(String(posts[1]!.body.body)).toContain("<!-- ghw:job-1:notice -->");
 
-    // Re-running the same job posts neither of them again.
+    // 同一个 job 重跑时，两条评论都不会再发一遍。
     reset({ comments: posts.map((post, index) => ({ id: index, body: String(post.body.body), user: { login: "devcxl" } })) });
     expect(await publisher.acknowledge({ ...issue, branch: "gh-bot/issue-3" })).toBe(false);
     expect(

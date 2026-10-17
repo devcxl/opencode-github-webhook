@@ -1,6 +1,12 @@
 import type { GitHubClient } from "./client.ts";
 import { parseRepo } from "../repo.ts";
 
+/**
+ * PR 的读取与写回：review（固定 COMMENT）、草稿 PR、以及提交前的查重（design §5.4）。
+ * 永不 merge——这里没有、也不该出现任何 merge 调用。
+ */
+
+/** PR 快照；fromFork 表示 head 来自别的仓库（如 fork）。 */
 export interface PullRequestInfo {
   number: number;
   title: string;
@@ -21,6 +27,7 @@ export interface PullRequestInfo {
   fromFork: boolean;
 }
 
+/** 收敛原始 JSON；`head.repo` 为 null（fork 已删）也判为 fork，宁严勿宽。 */
 export function toPullRequestInfo(repo: string, raw: Record<string, any>): PullRequestInfo {
   const headRepoFullName = raw.head?.repo?.full_name ?? null;
   return {
@@ -58,6 +65,7 @@ export interface PullFile {
   deletions: number;
 }
 
+/** 列出变更文件及其 patch；patch 可能为 null（如二进制文件或过大的 diff），调用方需按"不可评论"处理。 */
 export async function listPullRequestFiles(
   client: GitHubClient,
   repo: string,
@@ -78,6 +86,7 @@ export async function listPullRequestFiles(
   }));
 }
 
+/** 已存在的 review，用于提交前查重。 */
 export interface ReviewSummary {
   id: number;
   state: string;
@@ -101,11 +110,12 @@ export async function listReviews(client: GitHubClient, repo: string, number: nu
   }));
 }
 
-/** Machine-readable marker that makes a published review recognisable on a re-run (design §5.4). */
+/** 机器可读的标记，让已发布的 review 在重跑时能被认出来（design §5.4）。 */
 export function reviewMarker(headSha: string): string {
   return `<!-- ghw:review:${headSha} -->`;
 }
 
+/** 提交前的查重：该 head 的 review 已经发过就不再发一遍。 */
 export function hasReviewMarker(reviews: readonly ReviewSummary[], marker: string): boolean {
   return reviews.some((review) => typeof review.body === "string" && review.body.includes(marker));
 }
@@ -117,6 +127,7 @@ export interface InlineComment {
   body: string;
 }
 
+/** 提交一次 review；行内评论随 review 一起发出，可评论行由调用方先行过滤。 */
 export async function createPullRequestReview(
   client: GitHubClient,
   input: { repo: string; number: number; commitId: string; body: string; comments: readonly InlineComment[] },
@@ -125,8 +136,8 @@ export async function createPullRequestReview(
   const payload: Record<string, unknown> = {
     commit_id: input.commitId,
     body: input.body,
-    // Personal-token reviews can only be COMMENT: authors cannot approve or request changes on
-    // their own pull requests (docs/research §D2), and the user asked for opinions only (ADR 0002).
+    // 个人 token 的 review 只能是 COMMENT：作者无法给自己的 PR approve 或 request changes
+    // （docs/research §D2），而且用户要的就是意见本身（ADR 0002）。
     event: "COMMENT",
   };
   if (input.comments.length > 0) {
@@ -152,7 +163,7 @@ export interface OpenPullRequest {
   headRef: string;
 }
 
-/** Does a pull request from this branch already exist? The gate against opening a second one. */
+/** 这个分支是否已经有开着的 PR？这是"不开第二个 PR"的闸门。 */
 export async function findOpenPullRequest(
   client: GitHubClient,
   input: { repo: string; head: string; base?: string },
@@ -171,7 +182,7 @@ export async function findOpenPullRequest(
   };
 }
 
-/** Always a draft: the product is a proposal for a human to review, never a finished change. */
+/** 永远是草稿：产物是给人 review 的提案，不是已完成的改动。 */
 export async function createDraftPullRequest(
   client: GitHubClient,
   input: { repo: string; title: string; head: string; base: string; body: string },

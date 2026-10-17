@@ -1,3 +1,5 @@
+// W3 implement 流程：在隔离 worktree 里让 agent 改代码，由工具判定 commit 数与测试结果，
+// 再交给 publisher 推 branch、开草稿 PR。这里本身不直接调 GitHub。
 import type { Database } from "bun:sqlite";
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
@@ -21,7 +23,7 @@ export interface ImplementDeps {
   github: GitHubClient;
   writes: WriteQueue;
   runtime: BotSessionRuntime;
-  /** A worktree at the base tip, with a fresh branch for this issue. */
+  /** 位于 base 顶端的 worktree，带一条为本 issue 新建的 branch。 */
   provisionBase: (request: {
     repo: string;
     baseRef: string;
@@ -29,9 +31,9 @@ export interface ImplementDeps {
     createBranch: string;
   }) => Promise<BaseWorkspace>;
   removeWorkspace: (workspace: BaseWorkspace, logger: Logger) => Promise<void>;
-  /** Runs the repository's configured test command; the host supplies the scrubbed environment. */
+  /** 运行仓库配置的测试命令；脱敏环境由宿主提供。 */
   runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
-  /** Everything this flow says to GitHub: acknowledgement, notice, draft pull request. */
+  /** 这条流程对 GitHub 说的所有话：ack 评论、结果说明、草稿 PR。 */
   publisher: Publisher;
   model?: ModelRef;
   now?: () => number;
@@ -46,17 +48,16 @@ export interface ImplementRequest {
   phase: (kind: string, detail?: string) => void;
 }
 
-/** Our branch namespace: work the tool creates never looks like a human's branch. */
+/** 本工具的 branch 命名空间：工具建出来的 branch 从外观上就不会像人手的分支。 */
 export function implementBranchName(issueNumber: number): string {
   return `gh-bot/issue-${issueNumber}`;
 }
 
 /**
- * W3 — implement an authorised issue in an isolated worktree (design §7).
+ * W3 —— 在隔离 worktree 里实现一个已授权的 issue（design §7）。
  *
- * Division of labour (ADR 0002): the agent edits and commits; the tool decides what is true about
- * the result — how many commits exist, whether the configured test command passes — and (in #16)
- * pushes and opens the draft pull request. Nothing here talks to GitHub.
+ * 分工（ADR 0002）：agent 负责改代码并 commit；关于结果的真相由工具判定——有几个 commit、
+ * 配置的测试命令是否通过——之后（见 #16）再推 branch、开草稿 PR。这里不与 GitHub 通信。
  */
 export async function runImplement(deps: ImplementDeps, request: ImplementRequest): Promise<JobOutcome> {
   const { job, db, logger, issue, baseRef, phase } = request;
@@ -64,8 +65,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
   const repoConfig = deps.config.repos[job.repo];
   const branch = implementBranchName(issue.number);
 
-  // Say we started before doing anything expensive: the reporter sees progress, and a crash after
-  // this point is visible rather than silent.
+  // 先表个态，再干花钱的活：报 issue 的人能看到进展，这之后的崩溃也是可见的，而不是悄无声息。
   if (repoConfig?.ready.implement.ackComment) {
     const posted = await deps.publisher.acknowledge({
       repo: job.repo,
@@ -129,7 +129,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     phase("agent-outcome", result.outcome);
 
     if (result.outcome !== "implemented") {
-      // Nothing to validate, nothing to publish: the blockers travel through the comment path (#16).
+      // 既没有可校验的东西，也没有可发布的产物：blockers 走评论路径（#16）。
       const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha, logger });
       phase(
         "no-deliverable",
@@ -140,7 +140,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
       return { status: "succeeded", reason: result.outcome, sessionId, directory: workspace.path, branch };
     }
 
-    // The prompt asks the agent to commit; if it forgot, throwing the work away is the worst outcome.
+    // prompt 里要求 agent 自己 commit；它要是忘了，直接丢弃这些改动才是最坏的结果。
     if (await commitWorktreeChanges({ path: workspace.path, message: `Fix #${issue.number}: commit work left by the agent`, logger })) {
       phase("committed-leftovers");
     }
@@ -181,8 +181,8 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     }
 
     if (tests && tests.exitCode !== 0) {
-      // A red test command is a real result, not a deliverable: fail closed and keep the branch
-      // recorded so a human can inspect it. Publishing is #16's decision to make.
+      // 测试命令不通过是一个真实结果，不是可交付物：按失败关闭，并记下 branch 供人工查看。
+      // 是否发布由 #16 决定。
       logger.warn("the configured test command did not pass", { ...summary, output: tests.outputTail.slice(-500) });
       return {
         status: "failed",

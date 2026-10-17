@@ -3,9 +3,10 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
 /**
- * Schema v1 — design §4.
- * deliveries / jobs / job_events are used from M0 on; budget / issue_state / sync_state are
- * declared here because the store is a single migration unit, and are filled from M2/M3 on.
+ * store 的入口：打开/创建 SQLite 库并保证 schema 到位（design §4）。
+ *
+ * Schema v1 —— design §4：deliveries / jobs / job_events 从 M0 起就在用；budget / issue_state /
+ * sync_state 也在这里声明，因为 store 是一个整体迁移单元，它们从 M2/M3 起才写入。
  */
 const MIGRATIONS: readonly string[] = [
   `
@@ -83,6 +84,10 @@ const MIGRATIONS: readonly string[] = [
   `,
 ];
 
+/**
+ * 打开（必要时创建）数据库：先建出父目录，开 WAL 与 5s busy_timeout（多实例共享同一个库），
+ * 再跑迁移。
+ */
 export function openDatabase(path: string): Database {
   mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true });
@@ -92,18 +97,18 @@ export function openDatabase(path: string): Database {
   return db;
 }
 
+/** 按序执行建表语句，随后做那些需要判断当前 schema 的列迁移。 */
 function applyMigrations(db: Database): void {
   for (const migration of MIGRATIONS) db.exec(migration);
   migrateJobWorktreeColumn(db);
 }
 
 /**
- * Schema v2 — the column holding "the directory this job ran in" is `directory`, not `worktree`:
- * triage and reply sessions run in a scratch directory, which was never a git worktree (design §4).
+ * Schema v2 —— 存"这个 job 跑在哪个目录"的列叫 `directory`，不叫 `worktree`：triage 和 reply
+ * 会话跑在 scratch 目录里，那本来就不是 git worktree（design §4）。
  *
- * A rename is not idempotent, so it cannot live in the statement list above: the column check makes
- * this safe to run on every open — for a fresh database, an upgraded one, and a pre-upgrade one
- * (renamed here, rows preserved). To roll back, rename the column back the same way.
+ * 改名不是幂等操作，所以不能放进上面的语句列表：先查列再改，这样每次 open 都执行也是安全的
+ * ——新库、已升级的库、升级前的库（在这里改名，行数据保留）都成立。回滚就是把列名照原样改回去。
  */
 function migrateJobWorktreeColumn(db: Database): void {
   const columns = db.query("pragma table_info(jobs)").all() as { name: string }[];
@@ -111,6 +116,10 @@ function migrateJobWorktreeColumn(db: Database): void {
   db.exec("alter table jobs rename column worktree to directory");
 }
 
+/**
+ * 给 job 追加一条阶段事件（design §10 的阶段时间线）。seq 取当前最大值 +1：同一 job 的事件
+ * 由写入顺序定序，不依赖数据库自增。
+ */
 export function appendJobEvent(db: Database, jobId: string, kind: string, detail?: string, now = Date.now()): void {
   const row = db.query("select coalesce(max(seq), 0) + 1 as next from job_events where job_id = ?").get(jobId) as {
     next: number;
@@ -124,6 +133,7 @@ export function appendJobEvent(db: Database, jobId: string, kind: string, detail
   ]);
 }
 
+/** 按 seq 顺序读出某个 job 的全部事件。 */
 export function listJobEvents(db: Database, jobId: string): { ts: number; kind: string; detail: string | null }[] {
   return db
     .query("select ts, kind, detail from job_events where job_id = ? order by seq")

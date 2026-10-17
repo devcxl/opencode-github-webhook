@@ -10,11 +10,11 @@ import { createReceiver } from "../src/host/receiver.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**
- * The forward channel (ticket #25): the plugin creates the dev webhook, dials the WebSocket, turns
- * each frame into a job through the shared delivery handler, and writes the receipt back.
+ * forward channel（ticket #25）：插件创建 dev webhook、拨通 WebSocket、经共用的 delivery handler 把每
+ * 个 frame 变成 job，再写回 receipt。
  *
- * The transport is real here: a local WebSocket server stands in for GitHub's forwarder, so the
- * test exercises the actual dial, frames and receipts instead of a mocked socket.
+ * 这里跑的是真实传输：一个本地 WebSocket server 顶替 GitHub 的 forwarder，所以测试走的是真实的拨号、
+ * frame 和 receipt，而不是 mock 出来的 socket。
  */
 
 const SECRET = "test-secret";
@@ -40,12 +40,12 @@ interface Step {
   detail?: string;
 }
 
-/** A local stand-in for GitHub's forwarding service: accepts the dial and records frames. */
+/** GitHub 转发服务的本地替身：接受拨号并记录 frame。 */
 function startWebhookServer() {
   const steps: Step[] = [];
   const receipts: { Status: number; Body: string }[] = [];
   const sockets: { send(data: string): void; close(code?: number, reason?: string): void; terminate(): void }[] = [];
-  // Authorization arrives on the handshake request, which the runtime handles just before `open`.
+  // Authorization 出现在握手请求上，runtime 会在 `open` 之前处理它。
   const pendingAuth: string[] = [];
   const server = Bun.serve({
     port: 0,
@@ -72,11 +72,11 @@ function startWebhookServer() {
     steps,
     receipts,
     send: (frame: ForwardFrame) => sockets.forEach((socket) => socket.send(JSON.stringify(frame))),
-    /** Send an arbitrary shape, to prove what the parser tolerates. */
+    /** 发送任意形状，用来验证 parser 能容忍什么。 */
     sendRaw: (value: unknown) => sockets.forEach((socket) => socket.send(JSON.stringify(value))),
-    /** Drop the connection the way a network failure does, so the client sees an abnormal close. */
+    /** 按网络故障的方式断开，让客户端看到异常关闭。 */
     drop: () => sockets.forEach((socket) => socket.terminate()),
-    /** A polite server-side close: the channel must not fight it. */
+    /** 服务端礼貌关闭：channel 不得与之对抗。 */
     closeClean: () => sockets.forEach((socket) => socket.close(1000, "done")),
     close: () => server.stop(true),
     connections: () => sockets.length,
@@ -96,6 +96,10 @@ function frame(options: { body?: string; event?: string; deliveryId?: string; ho
   return { Header: header, Body: Buffer.from(body, "utf8").toString("base64") };
 }
 
+/**
+ * 位置参数依次为：hooks（GET /hooks 的返回，或一个表示列表失败的 Error）、deleteFailures（9 表示
+ * DELETE 一律 404）、hookStatus、now、patchStatus。
+ */
 function setup(
   overrides: Record<string, unknown> = {},
   hooks: { id: number; config: { url: string } }[] | Error = [],
@@ -185,7 +189,7 @@ describe("forward channel", () => {
     await waitFor(() => server.connections() === 1, "the channel to connect");
     await waitFor(() => server.steps.some((step) => step.kind === "patch"), "the hook to be activated");
 
-    // The hook is created inactive, subscribed to what we route, and carries our secret.
+    // hook 创建时是未激活的，订阅的是我们路由的事件，并带着我们的 secret。
     const created = calls.find((call) => call.method === "POST" && call.path === `/repos/${REPO}/hooks`);
     expect(created).toBeDefined();
     expect(created!.body).toMatchObject({
@@ -194,7 +198,7 @@ describe("forward channel", () => {
       active: false,
       config: { content_type: "json", insecure_ssl: "0", secret: SECRET },
     });
-    // The dial carries our identity, and activation happens only after the socket is up.
+    // 拨号带上我们的身份，激活只发生在 socket 建立之后。
     expect(server.steps.find((step) => step.kind === "connect")!.detail).toBe(TOKEN);
     expect(server.steps.findIndex((step) => step.kind === "patch")).toBeGreaterThan(
       server.steps.findIndex((step) => step.kind === "connect"),
@@ -283,7 +287,7 @@ describe("forward channel", () => {
     const { db, channel, server, calls } = setup({}, [
       { id: 7001, config: { url: "https://webhook-forwarder.github.com/hook" } },
       { id: 7002, config: { url: "https://webhook-forwarder.github.com/hook" } },
-      // Someone's own webhook (a tunnel, a real hook): not ours to delete.
+      // 别人自己的 webhook（隧道、真实 hook）：不该由我们删除。
       { id: 7003, config: { url: "https://example.test/webhook" } },
     ]);
 
@@ -295,7 +299,7 @@ describe("forward channel", () => {
     expect(deletions).toContain("7002");
     expect(deletions).not.toContain("7003");
     expect(channel.status()[0]!.staleDeleted).toBe(2);
-    // Sweep first, then create: our fresh hook is never a sweep victim.
+    // 先清扫、后创建：我们新建的 hook 永远不会成为清扫的牺牲品。
     const kinds = server.steps.map((step) => step.kind);
     expect(kinds.indexOf("delete")).toBeLessThan(kinds.indexOf("create"));
 
@@ -314,7 +318,7 @@ describe("forward channel", () => {
     channel.start();
     await waitFor(() => server.connections() === 1, "the channel to connect");
 
-    // The channel still came up (the criterion is "degrade, do not crash"), and the failure is loud.
+    // channel 仍然起来了（验收标准是"降级，不崩溃"），而且失败声张得很响。
     expect(channel.status()[0]).toMatchObject({ state: "connected", hookId: 42, staleDeleted: 0 });
     expect(lines.some((line) => line.level === "warn" && line.msg.includes("could not list hooks to sweep"))).toBe(true);
 
@@ -418,8 +422,8 @@ describe("forward channel", () => {
   });
 
   test("a frame spelled with different key casing is still understood", async () => {
-    // Live evidence: the first real frame did not use exactly `Header`/`Body`. The Go client decodes
-    // case-insensitively, so our parser must not depend on the spelling.
+    // 实测证据：第一个真实 frame 并不正好用 `Header`/`Body`。Go 客户端按大小写不敏感解码，
+    // 所以我们的 parser 不能依赖某一种拼写。
     const { db, channel, server } = setup();
     channel.start();
     await waitFor(() => server.connections() === 1, "the channel to connect");
@@ -437,12 +441,12 @@ describe("forward channel", () => {
   });
 
   test("a hook GitHub already removed is not an error (cleaning up twice is safe)", async () => {
-    // Live evidence: closing the socket with code 1000 makes GitHub drop the dev webhook itself,
-    // so our DELETE then gets a 404 — the normal path, not a failure.
+    // 实测证据：以 1000 关闭 socket 会让 GitHub 自己丢掉 dev webhook，
+    // 于是我们的 DELETE 拿到 404——这是正常路径，不是失败。
     const { db, channel, server, lines } = setup(
       {},
       [{ id: 7001, config: { url: "https://webhook-forwarder.github.com/hook" } }],
-      9, // every DELETE answers 404
+      9, // 每个 DELETE 都答 404
     );
 
     channel.start();
@@ -458,8 +462,8 @@ describe("forward channel", () => {
   });
 
   test("stopping while the channel is waiting out a reconnect still deletes the hook", async () => {
-    // The socket is already gone here, so the hook can only be removed if stop() works from what it
-    // knows about the hook rather than from the live connections.
+    // 此时 socket 已经没了，所以只有当 stop() 依据它对 hook 的记录、而不是依据活着的连接来删除 hook
+    // 时，hook 才会被移除。
     const { db, channel, server } = setup();
     channel.start();
     await waitFor(() => server.connections() === 1, "the channel to connect");
@@ -470,7 +474,7 @@ describe("forward channel", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
 
     expect(server.steps.filter((step) => step.kind === "delete").map((step) => step.detail)).toContain("42");
-    expect(server.connections()).toBe(1); // the pending reconnect was cancelled, not honoured
+    expect(server.connections()).toBe(1); // 挂起的重连被取消，而不是被执行
     expect(channel.status()[0]!.state).toBe("stopped");
     server.close();
     db.close();
@@ -484,7 +488,7 @@ describe("forward channel", () => {
 
     expect(channel.status()[0]!.lastError).toContain("403");
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(server.connections()).toBe(1); // no reconnect loop
+    expect(server.connections()).toBe(1); // 没有重连循环
     server.close();
     db.close();
   });

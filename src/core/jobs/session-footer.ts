@@ -1,8 +1,8 @@
 import type { ModelRef } from "../session/runtime.ts";
 
 /**
- * The one-line session footer every published body carries — model · cost · session — so the three
- * publishing sites (review body, reply comment, draft pull request) cannot phrase it differently.
+ * 每条发布正文都带的一行会话 footer——模型 · 成本 · 会话——让三个发布点（review 正文、答复评论、
+ * 草稿 PR）没法各写各的。
  */
 export function sessionFooter(input: {
   model?: ModelRef;

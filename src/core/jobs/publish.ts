@@ -1,3 +1,5 @@
+// 把本地成果发布到 GitHub：ack 评论、无代码结果的通知、推 branch 并开草稿 PR。
+// 评论靠 marker 查重、写操作走串行队列；publish 前先查同 branch 是否已有打开的 PR，永不 merge。
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import {
@@ -15,7 +17,7 @@ import type { PushBranchResult } from "../workspace/push.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
 import { sessionFooter } from "./session-footer.ts";
 
-/** The reply to post for a result that produced no code (design §7 W3). */
+/** 没有产出代码的结果要发的回复评论（design §7 W3）。 */
 export function buildReplyComment(result: WorkResult): string {
   const header =
     result.outcome === "answered"
@@ -60,7 +62,7 @@ function describeTests(input: PullRequestBodyInput): string {
   return `\`${input.testCommand}\` → ${verdict}（exit ${input.tests.exitCode}，${seconds}s）`;
 }
 
-/** The draft pull request body: what a reviewer needs before reading a single diff line. */
+/** 草稿 PR 的正文：让 reviewer 在读第一行 diff 之前就拿到该知道的事。 */
 export function buildPullRequestBody(input: PullRequestBodyInput): string {
   return [
     "🤖 自动实现（草稿，未经人工审阅）",
@@ -80,7 +82,7 @@ export interface PublishDeps {
   github: GitHubClient;
   writes: WriteQueue;
   logger: Logger;
-  /** Publishes one branch; supplied by the host so the path knowledge stays in the workspace layer. */
+  /** 推送一条 branch；由宿主提供，路径知识留在 workspace 层。 */
   push: (input: { repo: string; branch: string }) => Promise<PushBranchResult>;
 }
 
@@ -96,16 +98,15 @@ export type PublishResult =
   | { outcome: "dry-run" };
 
 /**
- * Everything that turns local work into GitHub-visible output: the acknowledgement, the notice for
- * a result that produced no code, and the draft pull request. Publishing is the only place where
- * this plugin writes to GitHub on behalf of an implementation (design §5.4), and it never merges.
+ * 把本地成果变成 GitHub 可见输出的一切：ack 评论、无代码结果的通知、草稿 PR。发布是实现流程里
+ * 本插件唯一代写 GitHub 的地方（design §5.4），且永不 merge。
  */
 export interface Publisher {
-  /** Tell the reporter that work started. Returns whether a comment was posted. */
+  /** 告知报告者已开工。返回是否真的发出了评论。 */
   acknowledge(input: { repo: string; number: number; jobId: string; branch: string; model?: ModelRef }): Promise<boolean>;
-  /** The blockers/refusal comment for a result with no code behind it. */
+  /** 结果背后没有代码时发的 blockers / 拒绝说明评论。 */
   notice(input: { repo: string; number: number; jobId: string; result: WorkResult }): Promise<boolean>;
-  /** Push the branch and open the draft pull request (once). */
+  /** 推送 branch 并开草稿 PR（只开一次）。 */
   publish(input: PublishImplementationInput): Promise<PublishResult>;
 }
 
@@ -113,7 +114,7 @@ function appendMarker(body: string, jobId: string, kind: string): string {
   return `${body}\n\n${commentMarker(jobId, kind)}`;
 }
 
-/** Post a comment once per job; a retried job must not stack explanations. */
+/** 每个 job 只发一条评论；重试的 job 不能堆叠多条说明。 */
 async function postCommentOnce(
   deps: PublishDeps,
   input: { repo: string; number: number; jobId: string; body: string; label: string },
@@ -166,7 +167,7 @@ export function createPublisher(deps: PublishDeps): Publisher {
     },
 
     async publish(input) {
-      // One pull request per branch: a re-run after a crash must not open a second one.
+      // 一条 branch 只开一个 PR：崩溃后重跑不能开出第二个。
       const existing = await findOpenPullRequest(deps.github, { repo: input.repo, head: input.branch });
       if (existing) {
         deps.logger.info("a pull request from this branch is already open", { repo: input.repo, pr: existing.number });

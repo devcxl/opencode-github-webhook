@@ -56,7 +56,7 @@ function makeRuntime(): BotSessionRuntime {
     },
     async wait(_sessionID, options: WaitOptions) {
       void options;
-      // A real session takes time; the budget poller needs a window to observe it.
+      // 真实会话要花时间；预算轮询器得有个窗口才观察得到。
       if (state.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, state.waitMs));
       return "idle";
     },
@@ -137,7 +137,7 @@ describe("contract session under budget ceilings", () => {
     expect((error as ContractSessionError).spend).toMatchObject({ usd: 0.5, limitUsd: 0.1, tripped: "usd" });
     expect(state.interrupts).toEqual(["ses_budget_1"]);
     expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("budget-exceeded");
-    // The spend still lands in the books: a budget that counts only successes would lie.
+    // 花掉的钱照样入账：只统计成功任务的预算等于说谎。
     expect(budgetSummary(db, budgetDay(Date.now())).usd).toBeCloseTo(0.5, 6);
     db.close();
   });
@@ -152,14 +152,13 @@ describe("contract session under budget ceilings", () => {
     expect(ok).toBe(false);
     expect(error).toMatchObject({ status: "expired", reason: "daily-cap" });
     expect((error as ContractSessionError).spend).toMatchObject({ usd: 5, limitUsd: 5, tripped: "usd" });
-    expect(state.sessions).toHaveLength(0); // nothing was started
+    expect(state.sessions).toHaveLength(0); // 什么都没启动
     expect(state.prompts).toHaveLength(0);
     db.close();
   });
 
   test("stops on the token ceiling even when the provider reports no cost", async () => {
-    // This is the real situation on the author's machine: cost is always 0, so a dollar-only guard
-    // would never fire.
+    // 这是作者机器上的真实情况：cost 恒为 0，只看美元的闸门永远不会触发。
     reset({ text: VALID, cost: { usd: 0, tokens: 50_000 }, waitMs: 200 });
     const db = openDatabase(tempDbPath());
 

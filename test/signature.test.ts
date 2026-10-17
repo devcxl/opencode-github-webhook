@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { computeSignature, verifySignature } from "../src/core/signature.ts";
 
+// 三项都取自 GitHub 官方文档的示例：secret、body 与对应的签名值。
 const SECRET = "It's a Secret to Everybody";
 const BODY = new TextEncoder().encode("Hello, World!");
 const VECTOR = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";

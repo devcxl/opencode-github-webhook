@@ -1,3 +1,5 @@
+// W2 triage 流程：分类 issue 后按闭集打 label、按需创建缺失 label，最后发可选的说明评论。
+// 分类逻辑在 classify.ts；这里的写入一律附加式，只增不减。
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import {
@@ -26,7 +28,7 @@ export interface TriageJobDeps {
   github: GitHubClient;
   writes: WriteQueue;
   runtime: BotSessionRuntime;
-  /** Directory for a text-only session: triage never needs repository code. */
+  /** 纯文本会话的目录：triage 从不需要仓库代码。 */
   scratchDir: ScratchDirProvider;
   model?: ModelRef;
   now?: () => number;
@@ -35,13 +37,12 @@ export interface TriageJobDeps {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * W2 — classify an issue and apply labels (design §7).
+ * W2 —— 分类一个 issue 并打 label（design §7）。
  *
- * The classification itself lives in `classify.ts` because the `ready` flow needs the same answer
- * (design: one implementation, so the two flows cannot disagree about what an issue is).
+ * 分类本身放在 `classify.ts`，因为 `ready` 流程需要同一个答案
+ *（设计：一份实现，两条流程就不会对"这是什么 issue"给出不同说法）。
  *
- * Write discipline: labels are additive, always inside the configured closed set, only when they
- * are both allowed and missing; nothing is ever removed (design §8.4).
+ * 写入纪律：label 只增不减，始终落在配置的闭集内，且只打既被允许、又确实缺失的那些（design §8.4）。
  */
 export function createTriageHandler(deps: TriageJobDeps): JobHandler {
   const now = deps.now ?? Date.now;
@@ -62,7 +63,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     if (issue.state !== "open") return { status: "skipped", reason: `issue-${issue.state}` };
     if (issue.locked) return { status: "skipped", reason: "locked" };
 
-    // The router already applied the gate from the payload; here it is re-checked against fresh data.
+    // 路由已经按 payload 过了一道闸门；这里用最新数据再查一遍。
     const allowedAssociations = repoConfig.triage.allowedAssociations;
     if (allowedAssociations.length > 0 && !allowedAssociations.includes(issue.authorAssociation)) {
       return { status: "skipped", reason: `association-not-allowed:${issue.authorAssociation}` };
@@ -121,7 +122,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
             commentCount: issue.comments,
             currentLabels: issue.labels,
           },
-          // The hash describes the content we actually classified, not the payload that woke us up.
+          // hash 描述的是我们实际分类的内容，而不是把我们叫醒的那份 payload。
           bodyHash: issueBodyHash(issue.title, issue.body),
           directory: scratch,
           allowedLabels: configured,
@@ -168,8 +169,8 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     }
 
     if (missing.length > 0) {
-      // Create only the labels we are about to apply: creating every configured-but-absent label
-      // would pollute the repository's label space (design §7 W2).
+      // 只创建即将要打的 label：把所有"配置了但仓库里没有"的 label 都建出来会污染仓库的 label 空间
+      //（design §7 W2）。
       for (const name of missing.filter((label) => !repoLabelNames.has(label))) {
         const definition = repoConfig.triage.labels[name];
         await deps.writes.run(`label-create:${job.repo}:${name}`, () =>

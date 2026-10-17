@@ -4,12 +4,11 @@ import { openDatabase } from "../src/core/store/db.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**
- * The migration contract: openDatabase must produce the current schema from both a fresh file and
- * a pre-upgrade one, without losing rows. The worktree → directory rename is the first migration
- * that is not idempotent by itself, so it is guarded by a column check — this pins that guard.
+ * 迁移契约：openDatabase 无论是面对全新文件还是升级前的旧文件，都必须产出当前 schema，且不丢数据行。
+ * worktree → directory 重命名是第一个自身不幂等的迁移，因此由一次列检查守卫——这里就钉住这道守卫。
  */
 
-/** The jobs table as schema v1 created it (frozen on purpose: this is the upgrade fixture). */
+/** schema v1 创建 jobs 表时的样子（刻意冻结：它就是升级 fixture）。 */
 const V1_SCHEMA = `
   create table if not exists jobs (
     id            text primary key,
@@ -81,7 +80,7 @@ describe("database migrations", () => {
     });
     db.close();
 
-    // Re-opening runs the guard again: no error, no double rename.
+    // 再次打开会重新执行那道守卫：不报错，也不会重复改名。
     const again = openDatabase(path);
     expect(columnsOf(again)).toContain("directory");
     again.close();

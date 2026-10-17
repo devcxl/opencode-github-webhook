@@ -2,6 +2,12 @@ import type { Logger } from "../log.ts";
 import { runGit, runGitOrThrow } from "./git.ts";
 import { sourceRepoFor } from "./provision.ts";
 
+/**
+ * 把 implement 作业的分支推到远端（design §8.4）：只推我们自己的 `gh-bot/*` 分支，
+ * 绝不 force，也绝不碰 base 分支。
+ */
+
+/** 推一个分支所需的输入。 */
 export interface PushBranchInput {
   repo: string;
   branch: string;
@@ -14,18 +20,17 @@ export interface PushBranchInput {
 }
 
 export interface PushBranchResult {
-  /** True when this call created the remote branch; false when it was already there. */
+  /** 这次调用是否新建了远端分支；已存在过则为 false。 */
   pushed: boolean;
   remoteUrl: string;
 }
 
 /**
- * Publish one branch. Two deliberate restrictions (design §8.4):
+ * 发布一个分支。两条刻意的限制（design §8.4）：
  *
- * - **never force**: if the remote branch already exists with different content, the push is
- *   rejected and nothing is published — a human may have taken that branch over, so losing their
- *   work to make ours fit is not an option;
- * - the base branch is never pushed to, and only our own `gh-bot/...` namespace is used.
+ * - **绝不 force**：远端已存在同名但内容不同的分支时，push 会被拒绝，什么也不发布——那个分支
+ *   可能已经被人接手，为了塞进我们的版本而弄丢他们的工作是绝不能接受的；
+ * - base 分支永远不作为推送目标，且只用我们自己的 `gh-bot/...` 命名空间。
  */
 export async function pushBranch(input: PushBranchInput): Promise<PushBranchResult> {
   const sourceRepo = sourceRepoFor({

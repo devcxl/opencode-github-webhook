@@ -23,7 +23,7 @@ interface Recorded {
   agents: Map<string, { hidden?: boolean; system?: string; permissions?: unknown }>;
 }
 
-/** A guard plus the hook callbacks a fake host registered, so they can be called directly. */
+/** 一个 guard，外加假 host 注册进来的 hook 回调，测试可直接调用它们。 */
 async function makeGuard(options: { agents?: string[]; owns?: (id: string) => boolean } = {}) {
   const recorded: Recorded = {
     contextHooks: [],
@@ -103,7 +103,7 @@ describe("guard: agent hardening", () => {
       const agent = recorded.agents.get(id)!;
       expect(agent.hidden).toBe(true);
       expect(agent.system).toContain("untrusted external data");
-      expect(agent.system).toContain(`you are ${id}`); // the operator's own prompt is kept
+      expect(agent.system).toContain(`you are ${id}`); // 运维自己的 prompt 被保留
       const rules = agent.permissions as { action: string; resource: string; effect: string }[];
       expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "allow" });
       expect(rules.some((rule) => rule.effect === "deny")).toBe(true);
@@ -130,13 +130,13 @@ describe("guard: tool pruning before the model request", () => {
 
     await context(event);
 
-    // The first request is measured in full: what the host offers vs what the policy allows.
+    // 第一次请求会被完整度量：host 提供了什么，policy 又放行什么。
     expect(logged("info", "measured the tool set")).toBe(true);
     expect(Object.keys(event.tools).sort()).toEqual(["glob", "grep", "read"]);
     expect(guard.stats().kept["gh-review"]).toEqual(["glob", "grep", "read"]);
     expect(guard.stats().pruned["gh-review"]).toEqual(["shell", "webfetch", "execute", "task"]);
 
-    // A later request says it again through the warn line (the info line only happens once).
+    // 之后的请求改用 warn 行再说一遍（info 行只出现一次）。
     const second: GuardSessionContext = { agent: "gh-review", system: [], tools: { read: {}, shell: {} } };
     await context(second);
     expect(logged("warn", "pruned tools")).toBe(true);
@@ -144,8 +144,8 @@ describe("guard: tool pruning before the model request", () => {
 
   test("a partial event must never break the session it is protecting", async () => {
     const { guard, context, logged } = await makeGuard();
-    // No tools and no system array: the shape belongs to the host, and a guard hook that throws
-    // would take down the request it exists to protect.
+    // 既没有 tools 也没有 system 数组：这个形状由 host 决定，而一个抛异常的 guard hook
+    // 会把它本该保护的请求带崩。
     const partial = { agent: "gh-review" } as unknown as GuardSessionContext;
 
     expect(() => context(partial)).not.toThrow();
@@ -216,7 +216,7 @@ describe("guard: the call gate", () => {
 
     expect(() => tool(call("gh-implement", "shell", { command: "bun test" }))).not.toThrow();
     expect(() => tool(call("gh-review", "read", { filePath: "src/index.ts" }))).not.toThrow();
-    // The same call from the operator's own agent: the guard has no say.
+    // 同样的调用来自运维自己的 agent：guard 无权评判。
     expect(() => tool(call("build", "read", { filePath: ".env" }))).not.toThrow();
     expect(guard.stats().blocked).toBe(0);
   });
@@ -293,7 +293,7 @@ describe("guard registry: one view for the whole daemon", () => {
     registerGuard("/tmp/opencode/t10/locA", first.guard);
     registerGuard("/tmp/opencode/t10/worktrees/job-1", second.guard);
 
-    // Both locations see a request from a review agent; one of them blocks a call.
+    // 两个 location 都收到来自 review agent 的请求；其中一个拦住了一次调用。
     await first.context({ agent: "gh-review", system: [], tools: { read: {}, shell: {} } });
     await second.context({ agent: "gh-review", system: [], tools: { read: {}, shell: {} } });
     expect(() => second.tool({ tool: "read", sessionID: "ses_1", agent: "gh-review", messageID: "m", id: "c", input: { filePath: ".env" } })).toThrow();

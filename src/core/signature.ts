@@ -2,15 +2,15 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const PREFIX = "sha256=";
 
-/** GitHub's HMAC hex digest format: "sha256=<hex>". See docs/research §C2. */
+/** GitHub 的 HMAC 十六进制摘要格式："sha256=<hex>"。见 docs/research §C2。 */
 export function computeSignature(secret: string, body: Uint8Array): string {
   return PREFIX + createHmac("sha256", secret).update(body).digest("hex");
 }
 
 /**
- * Constant-time check of the X-Hub-Signature-256 header against the raw body bytes.
- * Returns false for a missing header, a wrong prefix, or a length mismatch.
- * We only accept the SHA-256 variant; the legacy X-Hub-Signature (SHA-1) header is ignored.
+ * 用常量时间比较 X-Hub-Signature-256 头与原始 body 字节。
+ * 头缺失、前缀不对、长度不匹配一律返回 false——长度不等时先返回，避免 timingSafeEqual 抛错。
+ * 只接受 SHA-256 变体；旧版 X-Hub-Signature（SHA-1）头被忽略。
  */
 export function verifySignature(secret: string, body: Uint8Array, header: string | null | undefined): boolean {
   if (!header) return false;

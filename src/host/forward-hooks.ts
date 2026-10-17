@@ -3,14 +3,14 @@ import type { Logger } from "../core/log.ts";
 import { parseRepo } from "../core/repo.ts";
 
 /**
- * The GitHub side of the forward channel: the dev webhook's whole life — create, sweep, delete,
- * activate — with the error classification the connection state machine needs to decide between
- * "retry" and "this account or token scope can never work".
+ * 转发通道的 GitHub 侧：dev webhook 的一生 —— 创建、清扫、删除、激活 —— 附带连接状态机需要的
+ * 错误分类，用来区分"重试"与"这个账号或 token 权限永远不行"。
  */
 
-/** GitHub's forwarding service puts its hook on this host; that is what the sweep looks for. */
+/** GitHub 的转发服务把 hook 放在这个域名下；清扫就按它识别。 */
 export const FORWARDER_URL_PREFIX = "https://webhook-forwarder.github.com";
 
+/** GitHub hook 响应里本模块用到的字段，其余字段不解析。 */
 export interface HookRecord {
   id?: number;
   ws_url?: string;
@@ -18,29 +18,37 @@ export interface HookRecord {
   config?: { url?: string };
 }
 
+/** 从任意抛出物里取错误消息文本；非 Error 抛出物得到空串。 */
 export function messageOf(error: unknown): string {
   return String((error as Error)?.message ?? "");
 }
 
-/** GitHub answers 404 when the hook is already gone: deleting twice is not an error. */
+/** GitHub 在 hook 已经不存在时回 404：删两次不算错误。 */
 export function isAlreadyGone(error: unknown): boolean {
   return /\bfailed with 404\b/.test(messageOf(error));
 }
 
-/** 403 is the forwarding preview declining: retrying cannot succeed. */
+/** 403 是转发预览拒绝：重试不可能成功。 */
 export function isForbidden(error: unknown): boolean {
   return /\bfailed with 403\b/.test(messageOf(error));
 }
 
+/** dev webhook 的生命周期：创建、清扫、删除、激活。 */
 export interface HookLifecycle {
+  /** 创建 active=false 的 dev webhook；`ws_url` 只在创建响应里出现。 */
   create(repo: string): Promise<HookRecord>;
-  /** How many stale dev webhooks the sweep removed, and whether the listing itself failed. */
+  /** 清扫删掉了多少陈旧 dev webhook，以及列表本身是否失败。 */
   sweepStale(repo: string): Promise<{ deleted: number; listFailed: boolean }>;
+  /** 删除 hook；404 归为 `gone`，其余失败归为 `failed`。 */
   remove(repo: string, hookId: number): Promise<"deleted" | "gone" | "failed">;
-  /** Make the hook deliver: only ever called after the socket is up (events before that are lost). */
+  /** 让 hook 开始投递：只在 socket 就绪后调用（此前的事件会丢）。 */
   activate(repo: string, hookId: number): Promise<void>;
 }
 
+/**
+ * 组装 dev webhook 的生命周期助手。`secret` 写进 hook 配置，GitHub 用它签发送来的 delivery；
+ * `create`/`activate` 失败时抛错，交给连接状态机判断，`remove`/`sweepStale` 自行分类失败。
+ */
 export function createHookLifecycle(input: {
   github: GitHubClient;
   logger: Logger;
@@ -75,14 +83,13 @@ export function createHookLifecycle(input: {
     },
 
     /**
-     * Delete the dev webhooks an earlier run (or a crashed one) left behind.
+     * 删掉上一轮运行（或崩溃的那次）留下的 dev webhook。
      *
-     * GitHub's forwarder hooks never expire and the platform caps 20 hooks per event type, so
-     * leaving them around eventually breaks forwarding for everyone. We cannot reuse them either:
-     * the `ws_url` only comes from the create response, so a stale hook is always rebuilt.
+     * GitHub 的转发 hook 从不失效，而平台对每种事件类型最多 20 个 hook，留着它们最终会拖垮
+     * 所有人的转发。我们也没法复用它们：`ws_url` 只出现在创建响应里，所以陈旧 hook 一律重建。
      *
-     * The operator accepted (ADR 0004) that this also removes hooks a human created with
-     * `gh webhook forward` — the rule stays simple and every deletion is logged with its id.
+     * 操作者已知悉（ADR 0004）这会连带删掉人工 `gh webhook forward` 创建的 hook —— 规则保持
+     * 简单，每次删除都带 id 记日志。
      */
     async sweepStale(repo) {
       const { owner, name } = parseRepo(repo);
@@ -101,7 +108,7 @@ export function createHookLifecycle(input: {
         const id = Number(hook.id);
         if (!Number.isFinite(id)) continue;
         const outcome = await remove(repo, id);
-        if (outcome === "failed") continue; // logged; keep sweeping the rest
+        if (outcome === "failed") continue; // 已记日志；继续清扫其余的 hook
         deleted += 1;
         logger.info("forward channel removed a stale dev webhook", {
           repo,

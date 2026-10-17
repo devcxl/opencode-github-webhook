@@ -99,7 +99,7 @@ describe("store: deliveries and queue", () => {
     handleDelivery(db, delivery());
     const job = claimNextJob(db);
     finishJob(db, { id: job!.id, status: "succeeded" });
-    // the partial unique index only covers queued/running/succeeded, so this stays ignored
+    // 部分唯一索引只覆盖 queued/running/succeeded，所以这条仍然是 ignored
     const second = handleDelivery(db, delivery({ deliveryId: "del-2" }));
     expect(second.outcome).toBe("ignored");
     db.close();
@@ -132,7 +132,7 @@ describe("store: recovery", () => {
     handleDelivery(db, delivery());
     const stale = Date.now() - 60 * 60 * 1000;
     claimNextJob(db, stale);
-    claimNextJob(db, stale); // wait: the job is running now, so this only claims nothing
+    claimNextJob(db, stale); // 注意：此时 job 已在运行，这一句谁也认领不到
     db.run("update jobs set status = 'running', attempts = 2, started_at = ? where id = 'del-1'", [stale]);
     const result = recoverStaleRunning(db, { now: Date.now(), staleMs: 1000, maxAttempts: 2 });
     expect(result).toEqual({ requeued: 0, failed: 1 });

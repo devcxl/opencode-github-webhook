@@ -55,7 +55,7 @@ function reset(options: { text: string | string[]; script?: (directory: string) 
   };
 }
 
-/** Records what the flow asked publishing to do; the real publisher is covered in publish.test.ts. */
+/** 记录流程让发布做了什么；真实 publisher 由 publish.test.ts 覆盖。 */
 function makePublisher(): Publisher {
   return {
     async acknowledge(input) {
@@ -102,9 +102,9 @@ function makeRuntime(): BotSessionRuntime {
     },
     async waitForAssistantText() {
       state.lastMessageId = `msg_${++state.counter}`;
-      // The "agent" acts on the working directory before it answers, like a real session would.
+      // "agent" 先在工作目录里动手，然后才作答，就像真实 session 那样。
       const directory = state.sessions[state.sessions.length - 1]?.directory;
-      // The agent acts once; a corrective round must not replay its work (an empty commit fails).
+      // agent 只动手一次；纠正轮不得重演它的工作（空 commit 会失败）。
       if (directory && !state.scripted) {
         state.scripted = true;
         await state.agentScript(directory);
@@ -150,7 +150,7 @@ function agentText(overrides: Partial<WorkResult> = {}): string {
   ].join("\n");
 }
 
-/** Write a file inside the session's directory and commit it, the way a working agent would. */
+/** 在 session 的目录里写一个文件并提交，模拟一个正常干活的 agent。 */
 function writeAndCommit(file: string, content: string, message = "Fix #3: guard clause") {
   return async (directory: string) => {
     await runGitOrThrow(["config", "user.email", "agent@example.com"], { cwd: directory });
@@ -245,8 +245,7 @@ async function runImplementJob(
         comments: 0,
       },
       baseRef: "main",
-      // The real caller is ready.ts, which writes job events; without this the timeline assertions
-      // below would pass vacuously.
+      // 真实调用方是 ready.ts，它会写 job event；少了它，下面的时间线断言会空转通过。
       phase: (kind, detail) => appendJobEvent(db, jobId, kind, detail),
     },
   );
@@ -260,14 +259,14 @@ describe("implement: real worktree, real branch, real test command", () => {
     const { outcome, db } = await runImplementJob(makeConfig({ testCommand: "test -f src/fix.ts" }), fixture);
 
     expect(outcome).toMatchObject({ status: "skipped", reason: "dry-run", branch: "gh-bot/issue-3" });
-    // The branch exists in the source repository and carries the agent's commit.
+    // 分支存在于源仓库中，并带着 agent 的 commit。
     const branchCommit = await runGitOrThrow(["log", "--oneline", "main..gh-bot/issue-3"], { cwd: fixture.clone });
     expect(branchCommit.stdout).toContain("guard clause");
-    // The user's working copy is untouched.
+    // 用户的工作副本没有被碰过。
     const status = await runGitOrThrow(["status", "--porcelain"], { cwd: fixture.clone });
     expect(status.stdout.trim()).toBe("");
     expect((await runGitOrThrow(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: fixture.clone })).stdout.trim()).toBe("main");
-    // Workspace cleaned up, and the branch survived it.
+    // workspace 已清理，而分支活了下来。
     expect(
       (await runGitOrThrow(["worktree", "list"], { cwd: fixture.clone })).stdout.includes("job-1"),
     ).toBe(false);
@@ -313,11 +312,11 @@ describe("implement: real worktree, real branch, real test command", () => {
     );
 
     expect(outcome).toMatchObject({ status: "succeeded", reason: "published" });
-    // The reporter hears about it before any model work happens.
+    // 在任何模型工作发生之前，报告者就先收到了受理通知。
     expect(state.timeline[0]).toBe("ack");
     expect(state.timeline).toContain("session");
     expect(state.timeline.indexOf("ack")).toBeLessThan(state.timeline.indexOf("session"));
-    // Publishing receives what it needs to write the pull request body.
+    // 发布拿到了写 pull request 正文所需的全部信息。
     const published = state.published.find((entry) => entry.kind === "publish")!.detail as {
       branch: string;
       commits: number;
@@ -343,8 +342,8 @@ describe("implement: real worktree, real branch, real test command", () => {
   });
 
   test("an answer that does not name an implementation outcome is corrected, not accepted", async () => {
-    // Observed live: the agent committed a real change and still reported `answered` (a reply-path
-    // outcome), so the work was silently dropped. The implement contract no longer offers it.
+    // 实测：agent 提交了真实改动，却仍上报 `answered`（答复路径的结果），于是这些工作被悄悄丢掉。
+    // implement 契约现在不再提供这个取值。
     reset({
       text: [agentText({ outcome: "answered" as never }), agentText()],
       script: writeAndCommit("src/fix.ts", "export const guard = true;\n"),
@@ -353,7 +352,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     const { outcome, db } = await runImplementJob(makeConfig({ dryRun: false, testCommand: "true" }), fixture);
 
     expect(outcome).toMatchObject({ branch: "gh-bot/issue-3", reason: "published" });
-    expect(state.prompts).toHaveLength(2); // one corrective round
+    expect(state.prompts).toHaveLength(2); // 一轮纠正
     expect(state.prompts[1]).toContain("did not contain a JSON block");
     const published = state.published.find((entry) => entry.kind === "publish");
     expect(published).toBeDefined();
@@ -361,7 +360,7 @@ describe("implement: real worktree, real branch, real test command", () => {
   });
 
   test("an unchanged branch is not a deliverable", async () => {
-    reset({ text: agentText() }); // the agent says implemented but commits nothing
+    reset({ text: agentText() }); // agent 声称 implemented，却什么都没提交
     const fixture = await makeGitFixture();
     const { outcome } = await runImplementJob(makeConfig({ dryRun: false, testCommand: "true" }), fixture);
     expect(outcome).toMatchObject({ status: "failed", reason: "no-commits" });
@@ -406,7 +405,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     reset({ text: agentText(), script: writeAndCommit("src/fix.ts", "export const guard = true;\n") });
     const fixture = await makeGitFixture();
     await runImplementJob(makeConfig({ testCommand: "true" }), fixture);
-    expect(state.calls).toEqual([]); // the fake client throws on any request
+    expect(state.calls).toEqual([]); // 假客户端对任何请求都会抛错
   });
 });
 
@@ -466,6 +465,6 @@ describe("branch inspection", () => {
     const state_ = await inspectWorktree({ path: fixture.clone, baseSha: "HEAD" });
     expect(state_.uncommitted.join(" ")).toContain("dirty.txt");
     expect(state_.commits).toEqual([]);
-    void readFile; // keep the import used on every path
+    void readFile; // 让这个 import 在每条路径上都算被用到
   });
 });

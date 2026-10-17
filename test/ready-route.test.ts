@@ -22,6 +22,7 @@ function labelledPayload(options: { label?: string; association?: string; login?
   };
 }
 
+// ready 路由不查 author_association：打标签者有没有写权限，由 ready job 自己对照仓库真实权限核（见 ready-job.test.ts）。
 describe("router: ready authorisation", () => {
   test("routes a ready label to a ready job", () => {
     const result = route({ event: "issues", action: "labeled", payload: labelledPayload(), config });

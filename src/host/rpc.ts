@@ -12,6 +12,7 @@ import type { Receiver } from "./receiver.ts";
 
 const empty = z.object({});
 
+/** `status` 方法的输出契约：控制面给操作者看的全部只读状态。 */
 const statusOutput = z.object({
   plugin: z.object({
     id: z.string(),
@@ -38,7 +39,7 @@ const statusOutput = z.object({
       createdAt: z.number(),
     }),
   ),
-  /** The forward channel: one report per configured repository (ADR 0004). */
+  /** 转发通道：每个配置的仓库一份报告（ADR 0004）。 */
   channel: z.array(
     z.object({
       repo: z.string(),
@@ -52,14 +53,14 @@ const statusOutput = z.object({
     }),
   ),
   guard: z.object({
-    /** Locations whose hooks are registered (one guard per location, aggregated for the daemon). */
+    /** 已注册 hook 的 location（每 location 一个 guard，这里为 daemon 聚合）。 */
     locations: z.array(z.string()),
     hardened: z.array(z.string()),
     missingAgents: z.array(z.string()),
     blocked: z.number(),
     blockedReasons: z.record(z.string(), z.number()),
     rejectedAsks: z.number(),
-    /** What each agent is actually offered after pruning: the snapshot the whitelist is checked against. */
+    /** 裁剪后每个 agent 实际拿到的工具：白名单据以校准的快照。 */
     kept: z.record(z.string(), z.array(z.string())),
     pruned: z.record(z.string(), z.array(z.string())),
   }),
@@ -72,9 +73,12 @@ const statusOutput = z.object({
   }),
 });
 
+/** `pause`/`resume` 的输出：操作后 worker 的暂停状态。 */
 const pauseOutput = z.object({ paused: z.boolean() });
+/** `retry` 的输出：`status` 为 null 表示该 job 不处于可重排队的终态（failed/skipped/expired）。 */
 const retryOutput = z.object({ jobId: z.string(), status: z.string().nullable() });
 
+/** 控制面 RPC 定义（id `ghw`）：status / pause / resume / retry。 */
 export const controlDefinition = Rpc.define({
   id: "ghw",
   methods: {
@@ -87,8 +91,10 @@ export const controlDefinition = Rpc.define({
 });
 
 /**
- * Control plane over ctx.rpc.register (design §10): reachable as POST /api/rpc/ghw/<method>
- * through opencode's own authentication, so the plugin needs no second port or token.
+ * 经 ctx.rpc.register 暴露的控制面（design §10）：按 POST /api/rpc/ghw/<method> 访问，
+ * 走 opencode 自己的认证，所以插件不需要第二个端口或 token。
+ *
+ * 注册失败时返回 null：receiver 与 worker 才是关键路径，控制面不可用不能把它们拖下水。
  */
 export async function registerControlPlane(options: {
   ctx: { rpc: { register: Function } };
@@ -150,7 +156,7 @@ export async function registerControlPlane(options: {
     logger.info("control plane registered", { rpcId: controlDefinition.id });
     return { dispose: () => registration.dispose() };
   } catch (error) {
-    // The receiver and the worker are the critical path; a control-plane failure must not kill them.
+    // receiver 与 worker 才是关键路径，控制面注册失败不该影响它们。
     logger.error("control plane registration failed; continuing without it", { error });
     return null;
   }

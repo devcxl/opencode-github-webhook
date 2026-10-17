@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** The environment keeps /tmp/opencode for scratch work; fall back to the system tmp dir. */
+/** 环境里 /tmp/opencode 专用于临时文件；没有它时退回系统 tmp 目录。 */
 export function scratchRoot(): string {
   return existsSync("/tmp/opencode") ? "/tmp/opencode" : tmpdir();
 }
@@ -20,13 +20,13 @@ export interface GitFixture {
   root: string;
   remote: string;
   headSha: string;
-  /** A working clone of the fixture remote, usable as `localPath`. */
+  /** fixture remote 的一个工作 clone，可直接当作 `localPath` 使用。 */
   clone: string;
 }
 
 /**
- * A throwaway "GitHub": a bare repository carrying `refs/pull/1/head` the way GitHub does, plus a
- * working clone whose only difference from a real setup is the remote URL.
+ * 一次性的"GitHub"：一个 bare 仓库，按 GitHub 的方式带上 `refs/pull/1/head`，再加一个工作 clone——
+ * 它与真实环境的唯一差别就是 remote URL。
  */
 export async function makeGitFixture(options: { commitMessage?: string } = {}): Promise<GitFixture> {
   const { runGitOrThrow } = await import("../src/core/workspace/git.ts");
@@ -53,6 +53,6 @@ export async function makeGitFixture(options: { commitMessage?: string } = {}): 
 
   const headSha = (await runGitOrThrow(["rev-parse", "HEAD"], { cwd: clone })).stdout.trim();
   await runGitOrThrow(["update-ref", "refs/pull/1/head", headSha], { cwd: remote });
-  await runGitOrThrow(["checkout", "main"], { cwd: clone }); // leave the clone on the base branch
+  await runGitOrThrow(["checkout", "main"], { cwd: clone }); // 让 clone 停在 base branch 上
   return { root, remote, headSha, clone };
 }

@@ -15,7 +15,7 @@ import { tempDbPath } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const ISSUE = 11;
-// The handler derives the hash from the issue content it actually classified.
+// handler 会用真正分类过的 issue 内容推导 hash。
 const BODY_HASH = issueBodyHash("App crashes on empty input", "Steps: press Run with no data.");
 const logger = createLogger({ level: "error", write: () => {} });
 let lastMessageId: string | null = null;
@@ -101,7 +101,7 @@ function makeGithub() {
     fetchImpl: async (url, init) => {
       const method = init?.method ?? "GET";
       const href = String(url);
-      const path = href.split("?")[0]!; // query strings must not defeat the matchers below
+      const path = href.split("?")[0]!; // 查询串不能干扰下面的路径匹配
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       state.calls.push({ method, url: href, body });
 
@@ -225,7 +225,7 @@ describe("triage job", () => {
     expect(state.calls.some((call) => call.method === "POST")).toBe(false);
     expect(state.created[0]).toMatchObject({ agent: "gh-triage", directory: "/tmp/ghw-test-scratch/devcxl__xxxxxxxx" });
 
-    // The intent is stored even in dry run: W3 depends on it and dry run publishes nothing.
+    // dry run 也会存下 intent：W3 依赖它，而 dry run 本身不发布任何东西。
     expect(getIssueState(db, REPO, ISSUE)).toMatchObject({ intent: "bug", confidence: 0.9, bodyHash: BODY_HASH });
 
     const events = listJobEvents(db, "triage-1").map((event) => event.detail ?? "");
@@ -241,7 +241,7 @@ describe("triage job", () => {
     const labelPosts = state.calls.filter((call) => call.method === "POST" && call.url.endsWith(`/issues/${ISSUE}/labels`));
     expect(labelPosts).toHaveLength(1);
     expect(labelPosts[0]!.body).toEqual({ labels: ["bug"] });
-    // No label creation happened: everything configured already exists in the repository.
+    // 没有创建任何 label：配置里的 label 仓库中都已经存在。
     expect(state.calls.filter((call) => call.url.endsWith(`/repos/${REPO}/labels`) && call.method === "POST")).toHaveLength(0);
     db.close();
   });
@@ -356,8 +356,8 @@ describe("triage job", () => {
     });
     const loop = createWorkerLoop({ config, db, logger, handlers: { triage: handler } });
 
-    await loop.runOnce(); // triage-earlier runs
-    await loop.runOnce(); // triage-1 must be refused by the cap
+    await loop.runOnce(); // 先跑 triage-earlier
+    await loop.runOnce(); // triage-1 必须被上限拦下
 
     const earlier = db.query("select status, error from jobs where id = 'triage-earlier'").get() as {
       status: string;
@@ -369,7 +369,7 @@ describe("triage job", () => {
     };
     expect(earlier.status).toBe("succeeded");
     expect(second).toMatchObject({ status: "skipped", reason: "daily-cap:2" });
-    expect(state.prompts).toHaveLength(1); // only the first job reached the model
+    expect(state.prompts).toHaveLength(1); // 只有第一个 job 走到了模型
     db.close();
   });
 

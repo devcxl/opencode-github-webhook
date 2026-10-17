@@ -16,8 +16,8 @@ const PATCH = [
 describe("inline comment locations", () => {
   test("collects the new-file lines covered by the hunks", () => {
     const lines = commentableLines(PATCH);
-    // hunk starts at new line 10: "const a = 1;" = 10, "const b = 3;" = 11, "const c = 4;" = 12,
-    // "return a + b;" = 13, "}" = 14. The removed line never consumes a new-file number.
+    // hunk 从新文件第 10 行开始："const a = 1;" = 10，"const b = 3;" = 11，"const c = 4;" = 12，
+    // "return a + b;" = 13，"}" = 14。被删除的行不占用新文件的行号。
     expect([...lines].sort((a, b) => a - b)).toEqual([10, 11, 12, 13, 14]);
   });
 
@@ -104,7 +104,7 @@ describe("output contract parsing", () => {
   });
 
   test("accepts a bare JSON object when the agent forgot the fence", () => {
-    // Observed live: the answer was correct but unfenced, and the job failed on formatting alone.
+    // 实测：回答本身正确，只是没加围栏，job 就仅因格式失败。
     const text = 'Here is the answer:\n{\n  "summary": "s",\n  "verdict": "ok",\n  "comments": []\n}\nHope it helps.';
     const result = parseContract(text, reviewResult);
     expect(result.ok).toBe(true);

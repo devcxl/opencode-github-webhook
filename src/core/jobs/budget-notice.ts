@@ -1,3 +1,5 @@
+// 预算中止的对外说明：生成说明文案、幂等地把评论发到 issue/PR 上，并把契约失败映射成 job outcome。
+// 由 review / triage / ready / implement 各路径共用，本身不跑任何流水线。
 import type { Database } from "bun:sqlite";
 import type { GitHubClient } from "../github/client.ts";
 import { commentMarker, createIssueComment, hasCommentMarker, listIssueComments } from "../github/issues.ts";
@@ -17,11 +19,11 @@ export interface BudgetNoticeSpend {
 
 export interface BudgetNoticeInput {
   reason: "budget" | "daily-cap";
-  /** Task kind, so the reader knows which pipeline stopped. */
+  /** 任务类型，让读者知道停的是哪条流水线。 */
   kind: string;
-  /** What was spent when a single session was cut short, and the ceiling it crossed. */
+  /** 单个会话被中止时的消耗，以及被突破的那道上限。 */
   spend?: BudgetNoticeSpend;
-  /** What was spent today when a daily ceiling refused the work. */
+  /** 每日上限拒绝任务时的当日消耗。 */
   daily?: BudgetNoticeSpend;
 }
 
@@ -32,7 +34,7 @@ function describe(spend: BudgetNoticeSpend | undefined): string {
     : `$${spend.usd.toFixed(4)}（上限 $${spend.limitUsd.toFixed(4)}）`;
 }
 
-/** Explain a budget stop where a human will look for it (design §9.5). */
+/** 在人会去看的地方解释一次预算中止（design §9.5）。 */
 export function buildBudgetNotice(input: BudgetNoticeInput): string {
   if (input.reason === "budget") {
     return [
@@ -54,8 +56,7 @@ export function buildBudgetNotice(input: BudgetNoticeInput): string {
 }
 
 /**
- * Post the notice once per job. Idempotent by the same marker trick as every other comment, so a
- * retried job does not stack explanations.
+ * 每个 job 只发一次说明。和其它所有评论一样靠 marker 实现幂等，重试的 job 不会堆叠多条解释。
  */
 export async function publishBudgetNotice(
   deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
@@ -85,9 +86,8 @@ export async function publishBudgetNotice(
 }
 
 /**
- * The four session-running paths all answer the same question: was this a spend stop, and does a
- * human need to be told? Keeping the answer in one place is why the wording and the marker check
- * cannot drift apart between them.
+ * 四条跑会话的路径都在回答同一个问题：这是不是一次预算中止，需不需要通知人？判断收在一处，
+ * 各路径的措辞与 marker 查重才不会各自漂移。
  */
 export async function handleBudgetStop(
   deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
@@ -109,9 +109,8 @@ export async function handleBudgetStop(
 }
 
 /**
- * The shared ending of a session-running path whose session failed the contract: rethrow anything
- * that is not a contract failure, post the budget notice when this was a spend stop, and map the
- * failure onto the job outcome exactly once (the five paths used to repeat that by hand).
+ * 会话未通过契约的路径共用的收尾：非契约失败原样抛出；是预算中止就发说明评论；把失败映射成
+ * job outcome 只做一次（此前五条路径都手写一遍）。
  */
 export async function handleContractFailure(
   deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
@@ -145,8 +144,8 @@ export async function handleContractFailure(
 }
 
 /**
- * Refuse to start work when the day's allowance is already gone — before provisioning anything —
- * and say so where the human looks, so a repository is not left wondering why nothing runs.
+ * 当日额度已经用完时，在准备任何东西之前就拒绝开工，并在人会看到的地方说明，
+ * 免得仓库那边不知道为什么不跑了。
  */
 export async function precheckDailyCap(
   deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },

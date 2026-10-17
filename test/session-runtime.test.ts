@@ -7,7 +7,7 @@ const logger = createLogger({ level: "error", write: () => {} });
 
 const BOT_AGENTS = { review: "gh-review", triage: "gh-triage", implement: "gh-implement" };
 
-/** Records what session.create was called with, so permission rules can be asserted. */
+/** 记录 session.create 收到的参数，方便断言权限规则。 */
 function recordingContext(created: Record<string, unknown>[]) {
   const base = fakeContext();
   return {
@@ -48,7 +48,7 @@ describe("session runtime", () => {
     const collector = createTextCollector();
     const runtime = createSessionRuntime({ ctx: fakeContext(), collector, logger, botAgents: BOT_AGENTS });
 
-    // The durable text event shows up 300ms after the session already reported itself idle.
+    // durable 的文本事件在会话自报 idle 之后 300ms 才到。
     setTimeout(() => {
       collector.handle({
         type: "session.text.ended",
@@ -125,10 +125,10 @@ describe("session runtime", () => {
     });
 
     const rules = (index: number) => created[index]!.permissions as { action: string; resource: string; effect: string }[];
-    // Every bot session carries the credentials denial, whatever its role.
+    // 每个 bot 会话都带凭证拦截，无论它是什么角色。
     expect(rules(0).some((rule) => rule.action === "*" && rule.resource === "**/.env" && rule.effect === "deny")).toBe(true);
     expect(rules(1).some((rule) => rule.resource === "**/.ssh/**" && rule.effect === "deny")).toBe(true);
-    // An agent that is not ours is left completely alone: no permissions are imposed on it.
+    // 不是我们的 agent 完全不碰：不向它施加任何权限。
     expect(created[2]!.permissions).toBeUndefined();
   });
 
@@ -149,8 +149,8 @@ describe("session runtime", () => {
       metadata: {},
     });
     expect(runtime.ownsSession(session.id)).toBe(true);
-    // Forgetting the collected text must not forget the session id: a late permission request from
-    // a finished session still has to be rejected instead of waiting for a human.
+    // 忘掉收集的文本不能连带忘掉 session id：已结束会话迟到的权限请求仍须被拒绝，
+    // 而不是挂在那里等人工处理。
     runtime.forget(session.id);
     expect(runtime.ownsSession(session.id)).toBe(true);
     expect(runtime.ownsSession("ses_theirs")).toBe(false);
@@ -172,13 +172,13 @@ describe("text collector", () => {
 
     collector.handle(event("a", "m1", 1, "one"));
     collector.handle(event("a", "m2", 2, "two"));
-    collector.handle(event("a", "m1", 1, "stale")); // out-of-order delivery must not win
+    collector.handle(event("a", "m1", 1, "stale")); // 乱序到达的事件不能覆盖更新的那条
     expect(collector.latest("a")).toMatchObject({ assistantMessageID: "m2", text: "two" });
 
     collector.handle(event("b", "m1", 1, "b"));
     collector.handle(event("c", "m1", 1, "c"));
     expect(collector.size).toBe(2);
-    expect(collector.latest("a")).toBeNull(); // trimmed as the least recently active session
+    expect(collector.latest("a")).toBeNull(); // 按"最久未活动"被淘汰了
   });
 
   test("ignores unrelated events and malformed payloads", () => {

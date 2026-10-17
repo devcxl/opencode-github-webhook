@@ -1,5 +1,11 @@
 import type { Logger } from "../log.ts";
 
+/**
+ * GitHub REST 薄客户端：只负责请求、重试与限流观测，不掺业务语义。
+ * 写动作的节流由 writeQueue 负责，这里只重试 429/5xx/网络错误（design §5.4）。
+ */
+
+/** 非 2xx 响应抛出；retryAfterMs 来自 Retry-After / X-RateLimit-Reset，供调用方退避。 */
 export class GitHubError extends Error {
   constructor(
     message: string,
@@ -20,17 +26,18 @@ export interface RequestOptions {
 export interface GitHubClient {
   readonly apiBase: string;
   request<T>(method: string, path: string, options?: RequestOptions): Promise<T>;
-  /** Authenticated login, fetched once and cached (used for logs and self-comment filtering). */
+  /** 已认证账号的 login，只取一次并缓存（用于日志与自评论过滤）。 */
   login(): Promise<string>;
 }
 
-/** Narrow fetch type so tests can inject a plain function without Bun's extra members. */
+/** 收窄的 fetch 类型：测试可注入普通函数，不必带上 Bun 的额外成员。 */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 function sleepFor(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** 解析 Retry-After / X-RateLimit-Reset，得到毫秒退避（下限 1s、上限 60s）。 */
 function retryAfterFrom(headers: Headers): number | undefined {
   const retryAfter = headers.get("retry-after");
   if (retryAfter) {
@@ -46,8 +53,8 @@ function retryAfterFrom(headers: Headers): number | undefined {
 }
 
 /**
- * Thin REST client (design §5.4). Reads are retried with backoff; writes are paced by the
- * separate write queue, so this client only retries 429/5xx/network problems.
+ * 薄 REST 客户端（design §5.4）。读请求带退避重试；写请求由独立的写队列节流，
+ * 所以这里只需处理 429/5xx/网络问题。
  */
 export function createGitHubClient(options: {
   apiBase: string;
@@ -62,6 +69,7 @@ export function createGitHubClient(options: {
   const doFetch: FetchLike = options.fetchImpl ?? fetch;
   const sleep = options.sleep ?? sleepFor;
   const maxAttempts = options.maxAttempts ?? 3;
+  // login 只查一次：省一个请求，也保证自评论过滤用的身份前后一致。
   let cachedLogin: string | null = null;
 
   async function once<T>(method: string, path: string, requestOptions: RequestOptions): Promise<Response> {

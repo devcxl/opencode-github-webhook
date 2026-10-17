@@ -1,5 +1,10 @@
 import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
+
+/**
+ * implement 链路的 prompt 构造：目标 + 工作方式 + 输出契约，外部文本一律包裹为不可信数据（design §7 W3）。
+ */
+
 const IMPLEMENT_CONTRACT = `{
   "outcome": "implemented | needs_info | refused",
   "branch": "string or null: the branch you committed on, when outcome is implemented",
@@ -15,13 +20,13 @@ export interface ImplementPromptInput {
   body: string;
   author: string;
   baseRef: string;
-  /** Branch the working directory has checked out; the agent commits here. */
+  /** 工作目录已检出的分支；agent 就提交在这里。 */
   branch: string;
-  /** Command the tool will run afterwards; the agent does not need to report its own result. */
+  /** 之后由工具执行的命令；agent 不必自行汇报测试结果。 */
   testCommand?: string;
 }
 
-/** Prompt contract for implementing an authorised issue (design §7 W3). */
+/** 实现已授权 issue 的 prompt 契约（design §7 W3）。 */
 export function buildImplementPrompt(input: ImplementPromptInput): string {
   return [
     `You implement issue #${input.number} of ${input.repo} (${input.title}).`,

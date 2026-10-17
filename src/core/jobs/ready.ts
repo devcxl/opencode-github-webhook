@@ -1,3 +1,5 @@
+// W3 ready 流程的入口：先鉴权（`ready` label 即人工批准），再用共用分类判断意图——
+// question 走答复评论，其余走 implement；开工前先过每日预算预检。
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import {
@@ -32,18 +34,18 @@ export interface ReadyJobDeps {
   github: GitHubClient;
   writes: WriteQueue;
   runtime: BotSessionRuntime;
-  /** Directory for the classification session; the reply itself runs in the checkout. */
+  /** 分类会话用的目录；答复本身在 checkout 里跑。 */
   scratchDir: ScratchDirProvider;
   provisionBase: (request: {
     repo: string;
     baseRef: string;
     jobId: string;
     createBranch?: string;
-    /** Reuse the operator's clone / a non-default remote, exactly like the review path does. */
+    /** 复用操作者的 clone / 非默认 remote，和 review 流程的做法一致。 */
     localPath?: string;
     remoteUrl?: string;
   }) => Promise<BaseWorkspace>;
-  /** Runs the repository's configured test command (the host supplies the scrubbed environment). */
+  /** 运行仓库配置的测试命令（脱敏环境由宿主提供）。 */
   runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
   publisher: Publisher;
   removeWorkspace: (workspace: BaseWorkspace, logger: import("../log.ts").Logger) => Promise<void>;
@@ -52,12 +54,12 @@ export interface ReadyJobDeps {
 }
 
 /**
- * W3 — work on an issue a maintainer authorised with the `ready` label (design §7).
+ * W3 —— 处理维护者用 `ready` label 授权的 issue（design §7）。
  *
- * Order matters and is the whole point of this handler:
- *   1. who is asking? — an authoritative permission query, before any session exists;
- *   2. what is this issue? — the shared classification (reused when it is still fresh);
- *   3. only then does work start.
+ * 顺序就是这个 handler 的关键：
+ *   1. 谁在要求？—— 先做权威的权限查询，此时任何会话都还不存在；
+ *   2. 这是什么 issue？—— 用共用分类（结果还新鲜就直接复用）；
+ *   3. 到这一步才开始干活。
  */
 export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
   const now = deps.now ?? Date.now;
@@ -82,8 +84,8 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
     if (issue.state !== "open") return { status: "skipped", reason: `issue-${issue.state}` };
     if (issue.locked) return { status: "skipped", reason: "locked" };
 
-    // Authorisation first: an unauthorised actor must not cause a single model call, let alone a
-    // session (design §8.1 — the label is the human approval, so who applied it must be checked).
+    // 先鉴权：未授权的 actor 不该引发一次模型调用，更别说一个会话
+    //（design §8.1 —— label 即人工批准，所以必须查是谁打的）。
     const allowlisted = repoConfig.ready.allowedUsers.includes(actor);
     let permission: RepoPermission | "allowlisted" = "allowlisted";
     if (!allowlisted) {
@@ -128,7 +130,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
             ...(definition.description ? { description: definition.description } : {}),
           })),
           minConfidence: repoConfig.triage.minConfidence,
-          // The intent may already be known from triage: do not pay for it twice.
+          // intent 可能已由 triage 得到：不为同一件事付两次钱。
           reuse: true,
           budget: budgetLimits(db, "ready", deps.config.limits),
         },
@@ -142,7 +144,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
     }
     phase("intent", `${classification.intent} (${classification.confidence}, reused=${classification.reused})`);
 
-    // Do not even fetch a checkout when the day's allowance is already gone.
+    // 当日额度已经用完时，连 checkout 都不去取。
     const capped = await precheckDailyCap(
       { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
       { db, limits: deps.config.limits, now: now(), repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", phase },

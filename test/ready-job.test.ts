@@ -77,7 +77,7 @@ function reset(options: {
   };
 }
 
-/** Real publishing by default: the dry-run case asks for it explicitly. */
+/** 默认走真实发布：dry-run 场景会显式要求。 */
 function makeConfig(overrides: Record<string, unknown> = {}, limits: Record<string, unknown> = {}): Config {
   return validateConfig({
     dryRun: false,
@@ -86,7 +86,7 @@ function makeConfig(overrides: Record<string, unknown> = {}, limits: Record<stri
   });
 }
 
-/** Publishing is exercised in publish.test.ts; here we only need to see that it is asked to act. */
+/** 发布逻辑由 publish.test.ts 覆盖；这里只需要看到它确实被要求去发布。 */
 function makePublisher(): Publisher {
   return {
     async acknowledge() {
@@ -161,7 +161,7 @@ function makeRuntime(): BotSessionRuntime {
     },
     async wait(_sessionID, options: WaitOptions) {
       void options;
-      // A real session takes time; the budget poller needs a window to observe it.
+      // 真实会话要花时间；预算轮询器得有个窗口才观察得到。
       if (state.waitMs > 0) await new Promise((resolve) => setTimeout(resolve, state.waitMs));
       return "idle";
     },
@@ -209,7 +209,7 @@ async function runReady(
     seedIntent?: string;
     payload?: Record<string, unknown>;
     seedSpendUsd?: number;
-    /** Use the real worktree provisioner against a git fixture. */
+    /** 对 git fixture 使用真实的工作树 provisioner。 */
     provisionBase?: ReadyJobDeps["provisionBase"];
   } = {},
 ): Promise<{ outcome: JobOutcome; db: ReturnType<typeof openDatabase> }> {
@@ -291,7 +291,7 @@ describe("ready job: reply path", () => {
     expect(posts[0]!.body.body).toContain("<!-- ghw:ready-1 -->");
     expect(posts[0]!.body.body).toContain("123 tokens");
 
-    // The reply session runs in the isolated checkout, with the agent that owns its permissions.
+    // 答复会话跑在隔离的 checkout 里，用的是自身权限所属的 agent。
     expect(state.sessions).toHaveLength(1);
     expect(state.sessions[0]).toMatchObject({
       agent: "gh-implement",
@@ -301,7 +301,7 @@ describe("ready job: reply path", () => {
     expect(state.removed).toEqual([`/tmp/ghw-test-worktrees/devcxl__xxxxxxxx/ready-1`]);
 
     const events = listJobEvents(db, "ready-1").map((event) => event.kind);
-    // One classification, one report of it: a duplicated event means the flow ran twice.
+    // 一次分类只对应一条事件：事件重复说明流程跑了两遍。
     expect(events.filter((kind) => kind === "intent")).toHaveLength(1);
     expect(events.filter((kind) => kind === "session-created")).toHaveLength(1);
     expect(events).toContain("authorized");
@@ -325,7 +325,7 @@ describe("ready job: reply path", () => {
     reset({ text: replyText() });
     await runReady(makeConfig(), { seedIntent: "question" });
 
-    expect(state.sessions).toHaveLength(1); // only the reply session
+    expect(state.sessions).toHaveLength(1); // 只有答复会话
     expect(state.sessions[0]!.title).toContain("Answer issue #11");
   });
 
@@ -362,7 +362,7 @@ describe("ready job: reply path", () => {
   });
 
   test("accepts null where the contract expects a list", async () => {
-    // Observed live: the model wrote "blockers": null for an answered reply.
+    // 线上观察到的现象：答复场景里模型把 "blockers" 写成了 null。
     reset({ text: replyText({ blockers: null as never }) });
     const { outcome } = await runReady(makeConfig(), { seedIntent: "question" });
     expect(outcome).toMatchObject({ status: "succeeded", reason: "answered" });
@@ -383,7 +383,7 @@ describe("ready job: budget ceilings", () => {
 
     expect(outcome).toMatchObject({ status: "expired", reason: "budget" });
     const posts = state.calls.filter((call) => call.method === "POST");
-    expect(posts).toHaveLength(1); // the notice, and nothing else
+    expect(posts).toHaveLength(1); // 只有那条通知，别无其他
     expect(String(posts[0]!.body.body)).toContain("单任务上限");
     expect(String(posts[0]!.body.body)).toContain("<!-- ghw:ready-1 -->");
     const events = listJobEvents(db, "ready-1").map((event) => event.kind);
@@ -400,7 +400,7 @@ describe("ready job: budget ceilings", () => {
     });
 
     expect(outcome).toMatchObject({ status: "expired", reason: "daily-cap" });
-    expect(state.sessions).toHaveLength(0); // not even the classification session
+    expect(state.sessions).toHaveLength(0); // 连分类会话都没建
     expect(state.provisioned).toEqual([]);
     const posts = state.calls.filter((call) => call.method === "POST");
     expect(posts).toHaveLength(1);
@@ -457,7 +457,7 @@ describe("ready job: authorisation and routing of non-questions", () => {
     });
 
     expect(outcome).toMatchObject({ status: "succeeded", reason: "needs_info" });
-    // The implement path really provisioned our branch inside the fixture repository.
+    // implement 路径确实在 fixture 仓库里建出了我们的分支。
     const branch = (
       await runGitOrThrow(["rev-parse", "--verify", "gh-bot/issue-11"], { cwd: fixture.clone })
     ).stdout.trim();

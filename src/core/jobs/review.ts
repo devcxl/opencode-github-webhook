@@ -1,3 +1,5 @@
+// W1 review 流程：取 PR → 新鲜度与规模闸门 → 幂等查重 → 隔离 worktree 里跑一次评审会话 →
+// 定位行内评论，最后经串行写队列发布一条 COMMENT review。
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
@@ -22,7 +24,7 @@ import { appendJobEvent } from "../store/db.ts";
 import type { Job } from "../store/jobs.ts";
 import type { Workspace, WorkspaceRequest } from "../workspace/provision.ts";
 
-/** Workspace fields the host fills in (roots, limits, logger). */
+/** 由宿主填写的 workspace 字段（roots、limits、logger）。 */
 export type ProvisionRequest = Omit<WorkspaceRequest, "worktreesRoot" | "maxDiffLines" | "logger">;
 
 export interface ReviewJobDeps {
@@ -64,10 +66,10 @@ export function buildReviewBody(input: {
 }
 
 /**
- * W1 — review a pull request (design §7).
+ * W1 —— 评审一个 pull request（design §7）。
  *
- * Order matters: freshness filters, then the idempotency check, then the isolated worktree, then a
- * guarded session, and only then a single publish through the serialized write queue.
+ * 顺序很重要：先过新鲜度过滤，再查幂等，然后开隔离 worktree、跑带 guard 的会话，
+ * 最后才通过串行写队列发布一次。
  */
 export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
   const now = deps.now ?? Date.now;
@@ -106,7 +108,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       if (hasReviewMarker(reviews, marker)) return { status: "skipped", reason: "already-reviewed" };
     }
 
-    // Do not even fetch a checkout when the day's allowance is already gone.
+    // 当日额度已经用完时，连 checkout 都不去取。
     const capped = await precheckDailyCap(
       { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
       { db, limits: deps.config.limits, now: now(), repo: job.repo, number: prNumber, jobId: job.id, kind: "review", phase },
@@ -124,8 +126,8 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
     });
     phase("workspace-ready", `${workspace.path} (diff ${workspace.diffLines} lines)`);
 
-    // Fetch the files before the session: the prompt must state the exact new-file line numbers a
-    // comment may target, otherwise the agent tends to count lines inside the diff file instead.
+    // 会话之前先取文件列表：prompt 必须给出评论可以指向的新文件行号，
+    // 否则 agent 容易去数 diff 文件内部的行号。
     const files = await listPullRequestFiles(deps.github, job.repo, prNumber, repoConfig.review.maxChangedFiles + 10);
     const patches = new Map<string, string | null>(files.map((file) => [file.filename, file.patch]));
     const commentable = files
@@ -135,8 +137,8 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
 
     let sessionId: string | undefined;
     try {
-      // One shared session runner for every job: same activation gate, same text-wait semantics,
-      // same single corrective round, and the same spend ceilings (see session-run.ts).
+      // 所有 job 共用同一个会话执行器：同样的激活闸门、同样的文本等待语义、
+      // 同样只纠正一轮，以及同样的消耗上限（见 session-run.ts）。
       let review: ReviewResult;
       try {
         const run = await runContractSession(
@@ -209,8 +211,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
           summary: review.summary.slice(0, 300),
         });
         phase("dry-run-publish", `${located.length} inline, ${dropped.length} degraded`);
-        // Reported as `skipped`, not `succeeded`: nothing was published, so the business key must
-        // stay available for a later real run (design §9.2).
+        // 记为 `skipped` 而不是 `succeeded`：什么都没发布，业务幂等键要留给之后的一次真实运行（design §9.2）。
         return { status: "skipped", reason: "dry-run", sessionId, directory: workspace.path };
       }
 
@@ -239,5 +240,5 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
   };
 }
 
-/** Exported for the RPC status view and tests. */
+/** 为 RPC status 视图与测试导出。 */
 export type ReviewJob = Job;

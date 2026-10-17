@@ -12,9 +12,8 @@ const cleanups: string[] = [];
 const projectRepo = new URL("..", import.meta.url).pathname;
 
 /**
- * Regression guard: git calls used to run without an explicit cwd, which silently operated on the
- * repository the test process happened to run in (and passed the assertions anyway). Assert that
- * provisioning does not add or remove refs here.
+ * 回归护栏：git 调用曾经不带显式 cwd，于是悄悄作用在测试进程碰巧所在的那个仓库上
+ * （而且断言照样通过）。这里断言 provision 不会给本仓库增删 ref。
  */
 async function projectRefs(): Promise<string> {
   return (await runGit(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: projectRepo })).stdout;
@@ -69,11 +68,11 @@ describe("workspace provisioning", () => {
     expect(changed).toContain("M\tapp.ts");
     expect(changed).toContain("A\tnew-file.ts");
 
-    // The worktree really contains the pull request content.
+    // 工作树里确实有 PR 的内容。
     const checkedOut = await readFile(join(workspace.path, "new-file.ts"), "utf8");
     expect(checkedOut).toContain("added = true");
 
-    // The pull ref landed in the cache clone, and this repository was not touched.
+    // pull ref 落在缓存 clone 里，本仓库没被动过。
     const cacheRefs = await runGitOrThrow(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: workspace.sourceRepo });
     expect(cacheRefs.stdout).toContain("refs/ghw/pull/1");
     expect(await projectRefs()).toBe(refsBefore);
@@ -109,13 +108,13 @@ describe("workspace provisioning", () => {
     expect(workspace.sourceRepo).toBe(local);
     expect(await readFile(workspace.diffPath, "utf8")).toContain("new-file.ts");
 
-    // The user's working copy is untouched: still on main, working tree clean.
+    // 用户的工作副本没被动过：仍在 main 上，工作区干净。
     const branch = (await runGitOrThrow(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: local })).stdout.trim();
     expect(branch).toBe("main");
     const status = (await runGitOrThrow(["status", "--porcelain"], { cwd: local })).stdout.trim();
     expect(status).toBe("");
 
-    // The refs went into the configured local clone, not into this repository.
+    // ref 落在了配置的本地 clone 里，而不是本仓库。
     const localRefs = await runGitOrThrow(["for-each-ref", "--format=%(refname)", "refs/ghw/"], { cwd: local });
     expect(localRefs.stdout).toContain("refs/ghw/pull/1");
     expect(await projectRefs()).toBe(refsBefore);

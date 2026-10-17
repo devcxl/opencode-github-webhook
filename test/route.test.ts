@@ -52,7 +52,7 @@ describe("router: review path", () => {
   test("ignores other actions and other events", () => {
     expect(decide("pull_request", payload(), "closed")).toMatchObject({ kind: "none", reason: "action-not-handled:closed" });
     expect(decide("push", payload(), null)).toMatchObject({ kind: "none", reason: "event-not-handled:push" });
-    expect(decide("issues", payload(), "opened")).toMatchObject({ kind: "none", reason: "no-issue-facts" });
+    expect(decide("issues", payload(), "opened")).toMatchObject({ kind: "none", reason: "no-issue-facts" }); // PR 形状的 payload 里没有 issue 对象
   });
 
   test("ignores an unconfigured repository", () => {

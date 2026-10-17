@@ -1,16 +1,21 @@
 import type { Logger } from "../log.ts";
 import { runGit, runGitOrThrow } from "./git.ts";
 
+/**
+ * worktree 收尾检查：数出分支上发生了什么（提交、改动统计、未提交文件），并在 agent 忘了
+ * 提交时替它补一个提交（design §7 W3）。
+ */
+
 export interface WorktreeState {
-  /** Commits on top of the base tip, newest first (`git log --oneline base..HEAD`). */
+  /** 基于 base tip 之上的提交，最新在前（`git log --oneline base..HEAD`）。 */
   commits: string[];
-  /** One-line diff summary, e.g. "3 files changed, 40 insertions(+)". */
+  /** 一行 diff 统计，例如 "3 files changed, 40 insertions(+)"。 */
   changedFilesSummary: string;
-  /** Uncommitted paths, so the tool can rescue work the agent forgot to commit. */
+  /** 未提交的路径，方便工具抢救 agent 忘了提交的工作。 */
   uncommitted: string[];
 }
 
-/** What actually happened on this branch: the numbers printed in a dry run come from here. */
+/** 这个分支上实际发生了什么：dry run 里打印的数字就来自这里。 */
 export async function inspectWorktree(input: {
   path: string;
   baseSha: string;
@@ -32,10 +37,8 @@ export async function inspectWorktree(input: {
 }
 
 /**
- * Commit whatever the agent left uncommitted. The prompt asks the agent to commit its work; if it
- * forgets, throwing the change away would be the worst possible outcome, so the tool commits it
- * with a message of its own making (design §7 W3: the product is assembled by code, not by the
- * agent's good intentions).
+ * 把 agent 没提交的改动提交掉。prompt 里是要求 agent 自己提交的；万一它忘了，把改动丢掉是最
+ * 坏的结果，所以工具用自己拟的信息提交（design §7 W3：产物由代码拼装，不靠 agent 的自觉）。
  */
 export async function commitWorktreeChanges(input: {
   path: string;
@@ -48,7 +51,7 @@ export async function commitWorktreeChanges(input: {
 
   await runGitOrThrow(["add", "-A"], git);
   const staged = await runGit(["diff", "--cached", "--quiet"], git);
-  if (staged.code === 0) return false; // nothing staged (e.g. only ignored files)
+  if (staged.code === 0) return false; // 没有暂存内容（例如改的全是被忽略的文件）
 
   await runGitOrThrow(
     [

@@ -10,13 +10,13 @@ import { registerControlPlane } from "../src/host/rpc.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**
- * The control plane is how an operator sees the plugin (design §10): queue, budget, guardrails and
- * whether an ingress is listening. These tests read it through the registration the plugin makes.
+ * control plane 是运维观察插件的方式（design §10）：queue、budget、guardrails，以及各 ingress 是否在
+ * 监听。这些测试通过插件实际做的那次注册来读取它。
  */
 
 const logger = createLogger({ level: "error", write: () => {} });
 
-/** A channel that never starts: the status of a plugin whose forward channel is switched off. */
+/** 一个永不启动的 channel：对应 forward channel 被关掉时插件呈现的状态。 */
 function idleChannel(): ForwardChannel {
   return { start: () => {}, stop: async () => {}, status: () => [] };
 }
@@ -30,6 +30,7 @@ async function controlPlane(config: ReturnType<typeof validateConfig>, channel: 
     secret: "test-secret",
     now: () => 1_700_000_000_000,
   });
+  // 假的 rpc.register 把 control plane 注册的 handler 截获下来，测试里直接调用。
   let captured: Record<string, (input?: unknown) => Promise<unknown>> = {};
   const ctx = {
     rpc: {

@@ -1,13 +1,17 @@
 import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
 
+/**
+ * reply 链路的 prompt 构造：只读代码后作答，不写代码、不改文件；外部文本一律包裹为不可信数据（design §7 W3）。
+ */
+
 export interface ReplyPromptInput {
   repo: string;
   number: number;
   title: string;
   body: string;
   author: string;
-  /** Branch the working directory is checked out at, so the agent knows what it is reading. */
+  /** 工作目录检出的分支，让 agent 知道自己读的是哪个版本。 */
   baseRef: string;
   hasCheckout: boolean;
 }
@@ -20,7 +24,7 @@ export const WORK_CONTRACT = `{
   "blockers": ["what is missing, when outcome is needs_info"]
 }`;
 
-/** Prompt contract for answering a question on an authorised issue (design §7 W3). */
+/** 在已授权 issue 上回答提问的 prompt 契约（design §7 W3）。 */
 export function buildReplyPrompt(input: ReplyPromptInput): string {
   return [
     `You answer the question in issue #${input.number} of ${input.repo}. You are not writing code, and nobody is waiting to review a patch: either answer, or say precisely what is missing.`,

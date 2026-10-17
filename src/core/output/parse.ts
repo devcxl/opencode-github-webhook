@@ -1,14 +1,20 @@
 import type { z } from "zod";
 
+/**
+ * 输出契约的解析：围栏块 / 裸对象扫描 + schema 校验。纯函数、无 I/O（design §5.3）。
+ * 解析失败即 fail closed——调用方只会追加一次纠偏 prompt，绝不带着半个答案去写 GitHub。
+ */
+
+/** 解析结果：ok 为真时 value 一定通过了 schema；errors 用于拼纠偏 prompt。 */
 export interface ParseResult<T> {
   ok: boolean;
   value?: T;
   errors: string[];
-  /** How many candidate blocks were inspected; useful for diagnosing a chatty answer. */
+  /** 检查过的候选块数量；回答啰嗦时用来诊断。 */
   blocks: number;
 }
 
-/** Collect the contents of ```json / ``` fenced blocks, in order of appearance. */
+/** 按出现顺序收集 ```json / ``` 围栏块的内容。 */
 export function extractFencedBlocks(text: string): string[] {
   const blocks: string[] = [];
   const pattern = /```(?:json|jsonc)?\s*\n([\s\S]*?)```/g;
@@ -20,10 +26,9 @@ export function extractFencedBlocks(text: string): string[] {
 }
 
 /**
- * Balanced-brace scan for JSON objects that were *not* fenced. The fence is a formatting habit, not
- * part of the contract: a real answer that happens to arrive as a bare object must not be thrown
- * away (observed live: the agent answered correctly twice with no fence, and both were rejected).
- * Strings and escapes are respected so a `}` inside a message does not end the object early.
+ * 对**没有**围栏的 JSON 对象做配平括号扫描。围栏只是排版习惯，不属于契约：一个恰好以裸对象形式
+ * 到达的正确回答不该被丢掉（真机观察到：agent 两次正确地回答但没加围栏，两次都被拒）。
+ * 字符串与转义会被正确处理，所以消息体里出现 `}` 不会提前结束对象。
  */
 export function extractJsonObjects(text: string, limit = 5): string[] {
   const objects: string[] = [];
@@ -65,17 +70,17 @@ export function extractJsonObjects(text: string, limit = 5): string[] {
   return objects;
 }
 
+/** 容忍模型写出的尾随逗号：那是 JSONC 习惯，并不合法。 */
 function stripTrailingCommas(value: string): string {
   return value.replace(/,(\s*[}\]])/g, "$1");
 }
 
 /**
- * Take the last candidate that satisfies the schema. Agents sometimes print an example first, so we
- * walk backwards instead of trusting the first candidate (design §5.3).
+ * 取最后一个通过 schema 的候选。agent 有时会先举个例，所以从后往前找，而不是信第一个候选（design §5.3）。
  */
 export function parseContract<T>(text: string, schema: z.ZodType<T>): ParseResult<T> {
   const fenced = extractFencedBlocks(text);
-  // Fenced blocks first (preferred, and usually the only content); then any bare object.
+  // 优先围栏块（更规范，通常也是唯一内容）；没有才去找裸对象。
   const candidates = fenced.length > 0 ? fenced : extractJsonObjects(text);
   const errors: string[] = [];
 

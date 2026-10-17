@@ -6,9 +6,8 @@ import { REVIEW_RETRY_PROMPT } from "../src/core/prompt/review.ts";
 import { TRIAGE_RETRY_PROMPT } from "../src/core/prompt/triage.ts";
 
 /**
- * The retry prompt exists exactly once (prompt/contract.ts): every flow's corrective round must be
- * the same wrapper around its own contract, and it must quote at most the first three validation
- * errors — a longer list would drown the model in its own mistakes.
+ * retry prompt 只有一份实现（prompt/contract.ts）：每条流程的纠错轮都必须是同一个包装，
+ * 各自只换入自己的契约；且最多只引用前三条校验错误——更长的列表只会让模型淹没在自己的错误里。
  */
 
 const RETRIES = [TRIAGE_RETRY_PROMPT, REVIEW_RETRY_PROMPT, IMPLEMENT_RETRY_PROMPT, REPLY_RETRY_PROMPT];
@@ -28,7 +27,7 @@ describe("prompt contract block", () => {
   test("every flow shares one retry implementation around its own contract", () => {
     const errors = ["bad json", "missing summary", "unexpected key"];
     const outputs = RETRIES.map((retry) => retry(errors));
-    // Same wrapper, different contract: everything before the fenced block is identical.
+    // 包装相同、契约不同：代码块之前的部分完全一致。
     const wrappers = outputs.map((text) => text.slice(0, text.indexOf("```json")));
     expect(new Set(wrappers).size).toBe(1);
     for (const text of outputs) {

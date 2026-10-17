@@ -1,6 +1,11 @@
 import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
 
+/**
+ * review 链路的 prompt 构造。关键约束是把"可评论行号"写清楚：行号必须是新版本文件里的行号，
+ * 否则评论全部无法定位（design §7 W1）。
+ */
+
 export interface ReviewPromptInput {
   repo: string;
   prNumber: number;
@@ -16,7 +21,7 @@ export interface ReviewPromptInput {
   changedFiles: number;
   changedLines: number;
   minSeverity: string;
-  /** file path -> compact list of new-file line numbers that a comment may target */
+  /** 文件路径 -> 可评论的新版本行号紧凑列表 */
   commentable: { path: string; lines: string }[];
 }
 
@@ -34,7 +39,7 @@ const CONTRACT = `{
   ]
 }`;
 
-/** Prompt contract for a review job (design §5.3, §7 W1). */
+/** review 作业的 prompt 契约（design §5.3、§7 W1）。 */
 export function buildReviewPrompt(input: ReviewPromptInput): string {
   return [
     `You review the pull request #${input.prNumber} of ${input.repo} (${input.headRef} -> ${input.baseRef}, head ${input.headSha.slice(0, 12)}).`,

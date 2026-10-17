@@ -4,7 +4,11 @@ import { issueBodyHash } from "../business-keys.ts";
 import { parseRepo } from "../repo.ts";
 import type { SnapshotPullRequest, SnapshotReadyIssue } from "../reconcile/plan.ts";
 
-/** Open pull requests, shaped for the planner. One request. */
+/**
+ * 对账快照的抓取：全只读、限量，每个仓库每次对账 2–4 个 GET（design §9.4）。
+ */
+
+/** 开着的 PR，按 planner 需要的形状裁剪。一次请求。 */
 export async function fetchOpenPullRequests(
   client: GitHubClient,
   repo: string,
@@ -28,6 +32,7 @@ export async function fetchOpenPullRequests(
   });
 }
 
+/** issue timeline 里我们关心的字段。 */
 interface TimelineEvent {
   event?: string;
   label?: { name?: string };
@@ -35,12 +40,10 @@ interface TimelineEvent {
 }
 
 /**
- * Open issues carrying the `ready` label, with the login of whoever applied it.
+ * 带 `ready` 标签的开着的 issue，外加打标签者的 login。
  *
- * Who applied the label is what authorises the work (design §8.1), and a reconcile cycle has no
- * webhook payload to read it from, so it is recovered from the issue timeline. Only a bounded
- * number of candidates is inspected per cycle (requested issues only, newest first) to keep the
- * reconcile budget at a couple of requests per repository.
+ * 授权看的就是"谁打的标签"（design §8.1），而对账周期没有 webhook payload 可读，只能从 issue timeline
+ * 里把它捞回来。每周期只检查有界的候选数（且只查被请求的那些，从新到旧），把对账预算压在每仓库几个请求内。
  */
 export async function fetchReadyIssues(
   client: GitHubClient,
@@ -68,7 +71,7 @@ export async function fetchReadyIssues(
         "GET",
         `/repos/${owner}/${name}/issues/${number}/timeline?per_page=100`,
       );
-      // The last labelled event for this label is the one in force (the label is present now).
+      // 该标签最后一条 labeled 事件才是当前生效的那次（标签现在还在）。
       for (let index = timeline.length - 1; index >= 0; index -= 1) {
         const event = timeline[index]!;
         if (event.event === "labeled" && event.label?.name === input.label && event.actor?.login) {
