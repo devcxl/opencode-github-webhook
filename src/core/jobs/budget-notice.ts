@@ -63,7 +63,7 @@ export async function publishBudgetNotice(
   input: BudgetNoticeInput & { repo: string; number: number; jobId: string },
 ): Promise<boolean> {
   if (deps.dryRun) {
-    deps.logger.info("dry run: budget notice not posted", {
+    deps.logger.info("预算：dry run，中止说明评论未发送", {
       repo: input.repo,
       number: input.number,
       reason: input.reason,

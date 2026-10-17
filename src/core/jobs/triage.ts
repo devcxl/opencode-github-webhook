@@ -84,7 +84,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     const missingConfigured = configured.filter((label) => !repoLabelNames.has(label.name));
 
     if (deps.config.dryRun && missingConfigured.length > 0) {
-      logger.info("dry run: labels missing from the repository would be created", {
+      logger.info("作业：dry run，本会创建仓库里缺失的 label", {
         repo: job.repo,
         labels: missingConfigured.map((label) => label.name),
       });
@@ -145,7 +145,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     if (toApply.length === 0 && classification.confidence < repoConfig.triage.minConfidence) {
       const fallback = repoConfig.triage.fallbackLabel;
       if (repoLabelNames.has(fallback)) toApply = [fallback];
-      else logger.info("low confidence and the fallback label does not exist", { repo: job.repo, fallback });
+      else logger.info("作业：置信度低，且 fallback label 不存在", { repo: job.repo, fallback });
     }
 
     const missing = toApply.filter((label) => !issue.labels.includes(label));
@@ -156,7 +156,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
 
     const commentBody = deps.config.dryRun ? null : (classification.comment ?? null);
     if (deps.config.dryRun) {
-      logger.info("dry run: labels not applied", {
+      logger.info("作业：dry run，label 未打上", {
         repo: job.repo,
         issue: issueNumber,
         intent: classification.intent,

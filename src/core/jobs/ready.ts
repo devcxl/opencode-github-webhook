@@ -232,7 +232,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       const body = `${commentBody}\n\n_${sessionFooter({ model: deps.model, cost, sessionId })}_\n\n${marker}`;
 
       if (deps.config.dryRun) {
-        logger.info("dry run: reply not posted", {
+        logger.info("作业：dry run，答复未发布", {
           repo: job.repo,
           issue: issueNumber,
           outcome: result.outcome,
@@ -256,7 +256,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       return { status: "succeeded", reason: "answered", sessionId, directory: workspace.path };
     } finally {
       await deps.removeWorkspace(workspace, logger).catch((error: unknown) => {
-        logger.warn("workspace cleanup failed", { path: workspace.path, error });
+        logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
       });
     }
   };

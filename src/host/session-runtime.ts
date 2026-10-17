@@ -79,10 +79,10 @@ export function createSessionRuntime(options: {
         try {
           if (await isLocationActive(directory)) return true;
         } catch (error) {
-          logger.warn("plugin.list failed while waiting for the guard", { directory, error });
+          logger.warn("会话：等待 guard 时 plugin.list 失败", { directory, error });
         }
         if (Date.now() >= deadline) {
-          logger.error("guard hooks are not active for this location; refusing to prompt", { directory, timeoutMs });
+          logger.error("会话：该 location 的 guard hook 未激活，拒绝发送 prompt", { directory, timeoutMs });
           return false;
         }
         await sleep(pollMs);
@@ -107,7 +107,7 @@ export function createSessionRuntime(options: {
           timeout,
         ]);
       } catch (error) {
-        logger.warn("session.wait failed", { sessionID, error });
+        logger.warn("会话：session.wait 失败", { sessionID, error });
         return "timeout";
       } finally {
         if (timer) clearTimeout(timer);
@@ -118,7 +118,7 @@ export function createSessionRuntime(options: {
       try {
         await ctx.session.interrupt({ sessionID });
       } catch (error) {
-        logger.warn("session.interrupt failed", { sessionID, error });
+        logger.warn("会话：session.interrupt 失败", { sessionID, error });
       }
     },
 
@@ -137,7 +137,7 @@ export function createSessionRuntime(options: {
         const entry = collector.latest(sessionID);
         if (entry && entry.assistantMessageID !== since) return entry.text;
         if (Date.now() >= deadline) {
-          logger.warn("no assistant text arrived for this session", { sessionID, since, graceMs });
+          logger.warn("会话：没有收到该 session 的助手文本", { sessionID, since, graceMs });
           return entry && entry.assistantMessageID !== since ? entry.text : null;
         }
         await sleep(pollMs);

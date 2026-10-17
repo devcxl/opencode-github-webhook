@@ -242,7 +242,7 @@ export async function runContractSession<T>(
 
     let parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "", input.schema);
     if (!parsed.ok) {
-      deps.logger.warn("answer did not match the contract; asking once more", {
+      deps.logger.warn("会话：回答不符合契约，再问一次", {
         jobId: input.jobId,
         errors: parsed.errors,
       });
