@@ -73,7 +73,20 @@ export function createReceiver(options: {
       return json(400, { error: "unreadable body" });
     }
 
+    logger.debug("接收器：收到投递请求", {
+      path: url.pathname,
+      method: request.method,
+      event: request.headers.get("x-github-event"),
+      deliveryId: request.headers.get("x-github-delivery"),
+      bytes: raw.byteLength,
+    });
     const result = deliver({ headers: request.headers, raw });
+    logger.debug("接收器：投递已处理", {
+      event: request.headers.get("x-github-event"),
+      deliveryId: request.headers.get("x-github-delivery"),
+      status: result.status,
+      outcome: result.body.outcome ?? result.body.error,
+    });
     return json(result.status, result.body);
   };
 
@@ -131,6 +144,7 @@ export function createReceiver(options: {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
+      if (server) logger.debug("接收器：正在停止监听", { host, port: server.port, path });
       server?.stop(true);
       server = null;
     },

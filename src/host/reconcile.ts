@@ -58,15 +58,22 @@ export function createReconciler(options: {
 
   const runOnce = async (): Promise<ReconcileReport[]> => {
     const reports: ReconcileReport[] = [];
-    if (options.config.reconcile.enabled === false) return reports;
+    if (options.config.reconcile.enabled === false) {
+      logger.debug("对账：跳过，配置未启用");
+      return reports;
+    }
     if (options.isPaused?.()) {
       logger.debug("对账：跳过，worker 已暂停");
       return reports;
     }
-    if (Object.keys(options.config.repos).length === 0) return reports;
+    if (Object.keys(options.config.repos).length === 0) {
+      logger.debug("对账：跳过，没有配置仓库");
+      return reports;
+    }
 
     for (const repo of Object.keys(options.config.repos)) {
       try {
+        logger.debug("对账：正在抓取快照", { repo, availableKinds: options.availableKinds });
         const [pulls, readyIssues] = await Promise.all([fetchPulls(repo), fetchReady(repo)]);
         const snapshot = {
           repo,
@@ -76,9 +83,24 @@ export function createReconciler(options: {
           availableKinds: options.availableKinds,
         };
         const plan = planReconciliation({ snapshot, config: options.config });
+        logger.debug("对账：计划已生成", {
+          repo,
+          openPulls: pulls.length,
+          readyIssues: readyIssues.length,
+          knownJobs: snapshot.knownJobs.length,
+          planned: plan.requests.map((request) => `${request.kind}#${request.targetNumber} (${request.reason})`),
+          skipped: plan.skipped.map((entry) => `${entry.target} (${entry.reason})`),
+          dryRun: options.config.dryRun,
+        });
         const raced: string[] = [];
         const queued: ReconcileRequest[] = [];
 
+        if (options.config.dryRun && plan.requests.length > 0) {
+          logger.debug("对账：dry run，跳过全部入队", {
+            repo,
+            planned: plan.requests.map((request) => `${request.kind}#${request.targetNumber}`),
+          });
+        }
         for (const request of plan.requests) {
           if (options.config.dryRun) continue;
           const { inserted } = enqueueJob(options.db, {
@@ -99,13 +121,24 @@ export function createReconciler(options: {
             priority: request.priority,
           });
           if (inserted) queued.push(request);
-          else raced.push(request.dedupeKey);
+          else {
+            raced.push(request.dedupeKey);
+            logger.debug("对账：已有同键 job，跳过入队", {
+              repo,
+              kind: request.kind,
+              targetNumber: request.targetNumber,
+              dedupeKey: request.dedupeKey,
+            });
+          }
         }
 
         // 僵尸：进程死掉后留下的 running job，要么重试，要么放弃。
         const recovered = options.config.dryRun
           ? { requeued: 0, failed: 0 }
           : recoverStaleRunning(options.db, { now: now() });
+        if (recovered.requeued > 0 || recovered.failed > 0) {
+          logger.debug("对账：陈旧 running job 已回收", { repo, ...recovered });
+        }
         upsertSyncState(options.db, {
           repo,
           prCursor: pulls.reduce((max, pull) => Math.max(max, pull.number), 0).toString(),

@@ -109,18 +109,63 @@ export function createGitHubClient(options: {
         const retryable = response.status === 429 || response.status >= 500;
         const message = `${method} ${path} failed with ${response.status}: ${text.slice(0, 300)}`;
 
+        logger.debug("GitHub 客户端：请求失败", {
+          method,
+          path,
+          status: response.status,
+          attempt,
+          maxAttempts,
+          retryable,
+          retryAfterMs: retryAfterMs ?? null,
+        });
         if (!retryable || attempt === maxAttempts) {
+          logger.debug("GitHub 客户端：不再重试", {
+            method,
+            path,
+            status: response.status,
+            attempt,
+            maxAttempts,
+            why: retryable ? "attempts-exhausted" : "not-retryable",
+          });
           throw new GitHubError(message, response.status, retryAfterMs);
         }
         lastError = new GitHubError(message, response.status, retryAfterMs);
       } catch (error) {
         if (error instanceof GitHubError && !(error.status === 429 || error.status >= 500)) throw error;
         lastError = error;
-        if (attempt === maxAttempts) break;
+        if (attempt === maxAttempts) {
+          if (!(error instanceof GitHubError)) {
+            logger.debug("GitHub 客户端：请求异常，不再重试", {
+              method,
+              path,
+              attempt,
+              maxAttempts,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+          break;
+        }
+        if (!(error instanceof GitHubError)) {
+          // 网络层抛出物（fetch 拒绝、DNS、TLS）：没有 HTTP 状态，只能记消息本身。
+          logger.debug("GitHub 客户端：请求异常，将重试", {
+            method,
+            path,
+            attempt,
+            maxAttempts,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
       }
 
       const delay = Math.min(500 * 2 ** (attempt - 1), 8000) + Math.floor(Math.random() * 200);
-      logger.debug("GitHub 客户端：重试请求", { method, path, attempt, delay });
+      logger.debug("GitHub 客户端：重试请求", {
+        method,
+        path,
+        attempt,
+        delay,
+        maxAttempts,
+        status: lastError instanceof GitHubError ? lastError.status : null,
+      });
       await sleep(delay);
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));

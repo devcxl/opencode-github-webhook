@@ -130,6 +130,38 @@ describe("shared delivery handler", () => {
     db.close();
   });
 
+  test("a route rejection is traced at debug level with the reason", () => {
+    const lines: { level: string; msg: string; [field: string]: unknown }[] = [];
+    const db = openDatabase(tempDbPath());
+    const config = validateConfig({ dryRun: false, listen: { secret: SECRET, port: 0 }, repos: { [REPO]: {} } });
+    const deliver = createDeliveryHandler({
+      config,
+      db,
+      logger: createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
+      secret: SECRET,
+    });
+    const draft = JSON.stringify({
+      action: "opened",
+      repository: { full_name: REPO },
+      pull_request: { number: 9, draft: true, head: { sha: "draftsha", repo: { full_name: REPO } } },
+      sender: { login: "devcxl", type: "User" },
+    });
+
+    const result = deliver(delivery({ body: draft }));
+
+    expect(result.body).toMatchObject({ outcome: "ignored", reason: "draft" });
+    const ignored = lines.find((line) => line.level === "debug" && line.msg === "投递：路由忽略");
+    expect(ignored).toMatchObject({
+      event: "pull_request",
+      action: "opened",
+      repo: REPO,
+      targetNumber: 9,
+      reason: "draft",
+      dryRun: false,
+    });
+    db.close();
+  });
+
   test("a delivery from a hook outside the allowlist is rejected", () => {
     const { db, deliver } = setup({ listen: { secret: SECRET, port: 0, hookIdAllowlist: ["999"] } });
 
