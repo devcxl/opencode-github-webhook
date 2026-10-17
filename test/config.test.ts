@@ -47,6 +47,14 @@ describe("config", () => {
     expect(() => validateConfig({ limits: { concurrency: 99 } })).toThrow(ConfigError);
   });
 
+  test("accepts logFile as a path or off, and rejects non-strings", () => {
+    expect(validateConfig({ logFile: "off" }).logFile).toBe("off");
+    expect(validateConfig({ logFile: "/var/log/ghw.log" }).logFile).toBe("/var/log/ghw.log");
+    expect(validateConfig({}).logFile).toBeUndefined();
+    expect(() => validateConfig({ logFile: 7 })).toThrow(ConfigError);
+    expect(() => validateConfig({ logFile: "" })).toThrow(ConfigError);
+  });
+
   test("reports invalid JSON with the file path", () => {
     const path = join(tempDir(), "config.json");
     writeFileSync(path, "{ not json }");

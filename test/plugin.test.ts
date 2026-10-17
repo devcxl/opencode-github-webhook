@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { guardLocations, resetGuardRegistry } from "../src/host/guard-registry.ts";
 import plugin from "../src/host/plugin.ts";
@@ -17,7 +17,7 @@ import { tempDir } from "./helpers.ts";
 
 const ENV_KEY = "GHW_GITHUB_TOKEN";
 
-function writeConfig(dir: string): string {
+function writeConfig(dir: string, overrides: Record<string, unknown> = {}): string {
   const configPath = join(dir, "ghw-config.json");
   writeFileSync(
     configPath,
@@ -28,9 +28,15 @@ function writeConfig(dir: string): string {
       reconcile: { enabled: false },
       repos: { "devcxl/xxxxxxxx": {} },
       logLevel: "error",
+      ...overrides,
     }),
   );
   return configPath;
+}
+
+/** 默认日志路径由 XDG_STATE_HOME 决定；测试统一指到临时目录，避免碰真实状态目录。 */
+function defaultLogFile(): string {
+  return join(process.env.XDG_STATE_HOME ?? "", "opencode-github-webhook", "ghw.log");
 }
 
 function fakeCtx(directory: string, configPath: string) {
@@ -68,10 +74,13 @@ const setup = (plugin as unknown as { setup: (context: unknown) => Promise<() =>
 
 describe("plugin assembly", () => {
   let previousToken: string | undefined;
+  let previousStateHome: string | undefined;
 
   beforeEach(() => {
     previousToken = process.env[ENV_KEY];
     process.env[ENV_KEY] = "ghp_test_token";
+    previousStateHome = process.env.XDG_STATE_HOME;
+    process.env.XDG_STATE_HOME = tempDir("ghw-xdg-");
     resetProcessState();
     resetGuardRegistry();
   });
@@ -79,6 +88,8 @@ describe("plugin assembly", () => {
   afterEach(() => {
     if (previousToken === undefined) delete process.env[ENV_KEY];
     else process.env[ENV_KEY] = previousToken;
+    if (previousStateHome === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = previousStateHome;
     resetProcessState();
     resetGuardRegistry();
   });
@@ -111,5 +122,32 @@ describe("plugin assembly", () => {
     await disposeA();
     expect(processState().daemon).toBeUndefined();
     expect(guardLocations()).toEqual([]);
+  });
+
+  test("writes the same log lines to the default file under the state dir", async () => {
+    const dir = tempDir("ghw-plugin-");
+    const configPath = writeConfig(dir, { logLevel: "info" });
+    const dispose = await setup(fakeCtx(join(dir, "loc"), configPath).ctx);
+
+    const logFile = defaultLogFile();
+    expect(existsSync(logFile)).toBe(true);
+    const started = readFileSync(logFile, "utf8");
+    expect(started.trim().split("\n").length).toBeGreaterThan(0);
+    expect(started).toContain("github-webhook ready");
+    // 文件里是脱敏后的最终 JSON 行，与 stdout 同源。
+    const firstLine = JSON.parse(started.trim().split("\n")[0] ?? "{}") as { ts?: string; level?: string };
+    expect(firstLine.level).toBe("info");
+    expect(typeof firstLine.ts).toBe("string");
+
+    await dispose();
+    expect(readFileSync(logFile, "utf8")).toContain("github-webhook stopped");
+  });
+
+  test("logFile off disables the file and keeps stdout only", async () => {
+    const dir = tempDir("ghw-plugin-");
+    const configPath = writeConfig(dir, { logLevel: "info", logFile: "off" });
+    const dispose = await setup(fakeCtx(join(dir, "loc"), configPath).ctx);
+    await dispose();
+    expect(existsSync(defaultLogFile())).toBe(false);
   });
 });

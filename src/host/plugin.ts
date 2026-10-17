@@ -12,6 +12,7 @@ import { createPublisher } from "../core/jobs/publish.ts";
 import { createReadyHandler } from "../core/jobs/ready.ts";
 import { createTriageHandler } from "../core/jobs/triage.ts";
 import type { JobHandler } from "../core/jobs/types.ts";
+import { createLogFileSink, resolveLogPath, type LogFileSink } from "../core/log-file.ts";
 import { createLogger } from "../core/log.ts";
 import type { BotSessionRuntime } from "../core/session/runtime.ts";
 import { createTextCollector } from "../core/session/text-collector.ts";
@@ -45,6 +46,28 @@ function resolveToken(config: Config): string {
   return token;
 }
 
+/** stdout 与文件拿到同一行；文件写入失败由 sink 自行降级，绝不影响主流程（design §10）。 */
+function stdoutAndSink(sink: LogFileSink): (line: string) => void {
+  return (line) => {
+    process.stdout.write(line + "\n");
+    sink.write(line);
+  };
+}
+
+/**
+ * 日志文件 sink 是每进程一份：daemon 已存在时跟随它的 sink（配置以第一个 location 为准），
+ * 否则按本 location 的配置创建，并挂到 processState 供其余 location 复用。
+ */
+function acquireLogSink(config: Config): LogFileSink | undefined {
+  const state = processState();
+  if (state.daemon || state.logSink) return state.logSink;
+  const path = resolveLogPath(config.logFile);
+  if (!path) return undefined;
+  const sink = createLogFileSink({ path });
+  state.logSink = sink;
+  return sink;
+}
+
 /**
  * opencode 按 location 加载插件实例，并只为该 location 的请求求值这个实例的 hook（docs/research
  * §C15）；而每个实例有自己的模块注册表 —— 所以 daemon 挂在 `globalThis` 上（process-state.ts），
@@ -60,7 +83,12 @@ export default Plugin.define({
     const directory = context.location?.directory ?? "unknown";
     const configPath = typeof ctx.options.configPath === "string" ? ctx.options.configPath : defaultConfigPath();
     const config = loadConfigFile(configPath);
-    const logger = createLogger({ level: config.logLevel });
+    const running = processState().daemon;
+    const sink = acquireLogSink(config);
+    const logger = createLogger({
+      level: config.logLevel,
+      ...(sink ? { write: stdoutAndSink(sink) } : {}),
+    });
 
     let secret: string;
     let token: string;
@@ -86,7 +114,6 @@ export default Plugin.define({
       });
 
     // 额外的 location：只有 guard 是按 location 的，daemon 已经在跑了。
-    const running = processState().daemon;
     if (running) {
       const guard = makeGuard(running.runtime);
       await guard.register();
@@ -272,6 +299,11 @@ export default Plugin.define({
       receiver.stop();
       db.close();
       logger.info("github-webhook stopped", { directory });
+      // 最后一步收口文件句柄；只有搭起 daemon 的 location 持有 sink。
+      if (processState().logSink === sink) {
+        sink?.close();
+        processState().logSink = undefined;
+      }
     };
     processState().daemon = { runtime, stop, owner: directory };
 

@@ -1,3 +1,4 @@
+import type { LogFileSink } from "../core/log-file.ts";
 import type { BotSessionRuntime } from "../core/session/runtime.ts";
 import type { Guard } from "./guard.ts";
 
@@ -18,6 +19,11 @@ export interface ProcessState {
   };
   /** guard hook 是按 location 的，所以每个目录一个 guard（design §8.2）。 */
   guards: Map<string, Guard>;
+  /**
+   * 每进程一个日志文件 sink：多个 location 如果各写一份，会各自持有 fd 与字节计数，
+   * 轮转时互相踩（旧 fd 继续写已改名的文件）。由第一个 location 创建，其余复用。
+   */
+  logSink?: LogFileSink;
 }
 
 /** `Symbol.for` 走全局注册表：各插件实例的模块注册表不同，普通模块变量对不上号。 */

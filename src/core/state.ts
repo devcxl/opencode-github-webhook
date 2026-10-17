@@ -23,6 +23,11 @@ export function defaultDbPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "ghw.db");
 }
 
+/** 结构化日志的默认落盘路径：与 ghw.db 同目录（design §10）。 */
+export function defaultLogPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(stateDir(env), "ghw.log");
+}
+
 /** 隔离 worktree 的父目录，结构为 <owner>__<repo>/<jobId>。 */
 export function worktreesDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "worktrees");
