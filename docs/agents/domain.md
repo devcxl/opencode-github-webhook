@@ -16,7 +16,7 @@ If any of these files do not exist, **proceed silently**. Don't flag their absen
 /
 ├── docs/
 │   ├── design.md            ← architecture baseline + domain vocabulary + constraints
-│   ├── adr/                 ← decisions (0001 single-process plugin host, 0002 AI proposes/code executes, 0003 worktree per job)
+│   ├── adr/                 ← decisions (0001 single-process plugin host, 0002 AI proposes/code executes, 0003 worktree per job, 0004 forward channel as second ingress)
 │   ├── research/            ← fact base: measured behaviour of opencode v2 and GitHub, with evidence grades
 │   └── guides/              ← acceptance records: what was actually verified, and how to reproduce it
 └── src/
