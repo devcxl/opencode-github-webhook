@@ -320,7 +320,7 @@ describe("forward channel", () => {
 
     // channel 仍然起来了（验收标准是"降级，不崩溃"），而且失败声张得很响。
     expect(channel.status()[0]).toMatchObject({ state: "connected", hookId: 42, staleDeleted: 0 });
-    expect(lines.some((line) => line.level === "warn" && line.msg.includes("could not list hooks to sweep"))).toBe(true);
+    expect(lines.some((line) => line.level === "warn" && line.msg.includes("无法列出 hook 供清扫"))).toBe(true);
 
     await channel.stop();
     server.close();
@@ -414,7 +414,7 @@ describe("forward channel", () => {
     const text = JSON.stringify(lines);
     expect(text).not.toContain(TOKEN);
     expect(text).not.toContain(SECRET);
-    expect(lines.some((line) => line.msg.includes("allowlist"))).toBe(true);
+    expect(lines.some((line) => line.msg.includes("hook id 加入配置的 allowlist"))).toBe(true);
 
     await channel.stop();
     server.close();
@@ -455,8 +455,8 @@ describe("forward channel", () => {
 
     expect(channel.status()[0]!.state).toBe("stopped");
     expect(channel.status()[0]!.staleDeleted).toBe(1);
-    expect(lines.some((line) => line.level === "warn" && line.msg.includes("could not delete"))).toBe(false);
-    expect(lines.some((line) => line.msg.includes("released its dev webhook"))).toBe(true);
+    expect(lines.some((line) => line.level === "warn" && line.msg.includes("无法删除 dev webhook"))).toBe(false);
+    expect(lines.some((line) => line.msg.includes("已释放 dev webhook"))).toBe(true);
     server.close();
     db.close();
   });

@@ -97,7 +97,7 @@ export function createGitHubClient(options: {
 
         const remaining = response.headers.get("x-ratelimit-remaining");
         if (remaining !== null && Number(remaining) < 100) {
-          logger.warn("github rate limit is low", { path, remaining, resource: response.headers.get("x-ratelimit-resource") });
+          logger.warn("GitHub 客户端：rate limit 余量偏低", { path, remaining, resource: response.headers.get("x-ratelimit-resource") });
         }
 
         if (response.status === 204) return undefined as T;
@@ -120,7 +120,7 @@ export function createGitHubClient(options: {
       }
 
       const delay = Math.min(500 * 2 ** (attempt - 1), 8000) + Math.floor(Math.random() * 200);
-      logger.debug("retrying github request", { method, path, attempt, delay });
+      logger.debug("GitHub 客户端：重试请求", { method, path, attempt, delay });
       await sleep(delay);
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError));

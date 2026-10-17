@@ -60,7 +60,7 @@ export function createReconciler(options: {
     const reports: ReconcileReport[] = [];
     if (options.config.reconcile.enabled === false) return reports;
     if (options.isPaused?.()) {
-      logger.debug("reconcile skipped: the worker is paused");
+      logger.debug("对账：跳过，worker 已暂停");
       return reports;
     }
     if (Object.keys(options.config.repos).length === 0) return reports;
@@ -118,7 +118,7 @@ export function createReconciler(options: {
 
         // `planned` 是快照显示还缺什么；`queued` 是本轮实际写了什么。dry run 什么都不写，
         // 所以 `planned` 就是这份报告的全部意义。
-        logger.info(options.config.dryRun ? "dry run: reconcile plan" : "reconcile cycle done", {
+        logger.info(options.config.dryRun ? "对账：dry run 计划" : "对账：本轮完成", {
           repo,
           openPulls: pulls.length,
           readyIssues: readyIssues.length,
@@ -129,7 +129,7 @@ export function createReconciler(options: {
           recovered,
         });
       } catch (error) {
-        logger.error("reconcile cycle failed for this repository", { repo, error });
+        logger.error("对账：该仓库本轮失败", { repo, error });
       }
     }
 
@@ -140,14 +140,14 @@ export function createReconciler(options: {
     start() {
       if (timer) return;
       if (options.config.reconcile.enabled === false) {
-        logger.info("reconcile is disabled by configuration");
+        logger.info("对账：配置未启用");
         return;
       }
-      void runOnce().catch((error) => logger.error("initial reconcile failed", { error }));
+      void runOnce().catch((error) => logger.error("对账：初次运行失败", { error }));
       timer = setInterval(() => {
-        void runOnce().catch((error) => logger.error("reconcile cycle failed", { error }));
+        void runOnce().catch((error) => logger.error("对账：本轮失败", { error }));
       }, options.config.reconcile.intervalMs);
-      logger.info("reconcile scheduled", { intervalMs: options.config.reconcile.intervalMs });
+      logger.info("对账：已排定定时运行", { intervalMs: options.config.reconcile.intervalMs });
     },
     stop() {
       if (timer) clearInterval(timer);

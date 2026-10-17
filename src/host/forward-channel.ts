@@ -106,7 +106,7 @@ export function createForwardChannel(options: {
     const effective =
       allowlist.length > 0 && !allowlist.includes(ownHookId) ? [...allowlist, ownHookId] : allowlist;
     if (effective !== allowlist) {
-      logger.info("forward channel added its own hook id to the configured allowlist", {
+      logger.info("转发通道：已把自身 hook id 加入配置的 allowlist", {
         hookId,
         configured: allowlist,
       });
@@ -129,7 +129,7 @@ export function createForwardChannel(options: {
       socket.send(encodeReceipt(result));
     } catch (error) {
       // socket 可能正在关闭而帧才处理到一半；delivery 已经记在本地，receipt 写不出去不能拖垮通道。
-      logger.warn("forward channel could not write its receipt", { repo, status: result.status, error });
+      logger.warn("转发通道：无法写回 receipt", { repo, status: result.status, error });
     }
   }
 
@@ -143,13 +143,13 @@ export function createForwardChannel(options: {
       frame = decodeFrame(message);
     } catch (error) {
       state.lastError = "frame is not JSON";
-      logger.warn("forward channel got a frame that is not JSON", { repo, error });
+      logger.warn("转发通道：收到的 frame 不是 JSON", { repo, error });
       return;
     }
 
     const { headers, raw } = decodeDelivery(frame);
     if (!headers.get("x-github-event")) {
-      logger.warn("forward channel got a frame without GitHub headers", {
+      logger.warn("转发通道：收到的 frame 缺少 GitHub 头", {
         repo,
         keys: Object.keys(frame as object),
         headerKeys: Object.keys(frameHeaders(frame) ?? {}),
@@ -163,7 +163,7 @@ export function createForwardChannel(options: {
     if (result.status >= 400) state.lastError = `${result.status} ${String(result.body.error ?? result.body.outcome)}`;
 
     sendReceipt(repo, connection.socket, result);
-    logger.debug("forward channel receipt", {
+    logger.debug("转发通道：receipt 已回写", {
       repo,
       event: state.lastEvent,
       deliveryId: headers.get("x-github-delivery"),
@@ -181,7 +181,7 @@ export function createForwardChannel(options: {
 
     if (config.dryRun) {
       state.state = "stopped";
-      logger.info("dry run: forward channel would create a dev webhook", { repo, events: config.forward.events });
+      logger.info("转发通道：dry run，本会创建 dev webhook", { repo, events: config.forward.events });
       return;
     }
 
@@ -195,7 +195,7 @@ export function createForwardChannel(options: {
       if (!Number.isFinite(hookId) || !wsUrl) {
         state.state = "unavailable";
         state.lastError = "hook response has no id or ws_url";
-        logger.error("forward channel cannot use the hook GitHub returned", { repo, hook });
+        logger.error("转发通道：无法使用 GitHub 返回的 hook", { repo, hook });
         return;
       }
       state.hookId = hookId;
@@ -209,7 +209,7 @@ export function createForwardChannel(options: {
       // `unavailable`，直到操作者修好为止。
       if (isForbidden(error)) {
         state.state = "unavailable";
-        logger.error("forward channel is not available for this repository", {
+        logger.error("转发通道：该仓库不可用", {
           repo,
           error,
           hint: "the token needs webhook write access (repo scope, or Webhooks: Read and write)",
@@ -217,7 +217,7 @@ export function createForwardChannel(options: {
         return;
       }
       state.state = "degraded";
-      logger.error("forward channel could not be established", { repo, error });
+      logger.error("转发通道：无法建立连接", { repo, error });
     }
   }
 
@@ -232,7 +232,7 @@ export function createForwardChannel(options: {
     } catch (error) {
       state.state = "degraded";
       state.lastError = (error as Error).message;
-      logger.error("forward channel could not dial its dev webhook", { repo, hookId, error });
+      logger.error("转发通道：无法拨通 dev webhook", { repo, hookId, error });
       scheduleReconnect(repo, null, "dial failed");
       return;
     }
@@ -243,7 +243,7 @@ export function createForwardChannel(options: {
       state.lastError = null;
       if (!activate) {
         state.state = "connected";
-        logger.info("forward channel reconnected", { repo, hookId });
+        logger.info("转发通道：已重连", { repo, hookId });
         return;
       }
       // 先连接、后激活：socket 起来之前投递的事件会丢。
@@ -253,14 +253,14 @@ export function createForwardChannel(options: {
           activated.add(repo);
           state.state = "connected";
           state.lastError = null;
-          logger.info("forward channel connected", { repo, hookId, events: config.forward.events });
+          logger.info("转发通道：已连接", { repo, hookId, events: config.forward.events });
         })
         .catch((error) => {
           state.lastError = messageOf(error);
           if (isForbidden(error)) {
             // 激活不了的 hook 等同于不可用：直接说出来，而不是永远停在 `starting` 却收不到任何事件。
             state.state = "unavailable";
-            logger.error("forward channel cannot activate its dev webhook", {
+            logger.error("转发通道：无法激活 dev webhook", {
               repo,
               hookId,
               error,
@@ -269,28 +269,28 @@ export function createForwardChannel(options: {
             try {
               socket.close(1000, "unavailable");
             } catch (closeError) {
-              logger.debug("forward channel could not close the socket", { repo, closeError });
+              logger.debug("转发通道：无法关闭 socket", { repo, closeError });
             }
             return;
           }
-          logger.error("forward channel could not activate its hook", { repo, hookId, error });
+          logger.error("转发通道：无法激活 hook", { repo, hookId, error });
           scheduleReconnect(repo, null, "activation failed");
         });
     };
     socket.onmessage = (event) => handleFrame(repo, event.data as string | Uint8Array);
     socket.onerror = (event) => {
-      logger.warn("forward channel socket error", { repo, hookId, event: String(event) });
+      logger.warn("转发通道：socket 出错", { repo, hookId, event: String(event) });
     };
     socket.onclose = (event) => {
       live.delete(repo);
       if (state.state === "unavailable") {
         // hook 不是我们能激活的；继续如实上报，而不是报成一次干净的停止。
-        logger.info("forward channel closed", { repo, hookId, code: event.code, state: "unavailable" });
+        logger.info("转发通道：连接已关闭", { repo, hookId, code: event.code, state: "unavailable" });
         return;
       }
       if (stopping || event.code === 1000) {
         state.state = "stopped";
-        logger.info("forward channel closed", { repo, hookId, code: event.code });
+        logger.info("转发通道：连接已关闭", { repo, hookId, code: event.code });
         return;
       }
       scheduleReconnect(repo, event.code, event.reason);
@@ -308,7 +308,7 @@ export function createForwardChannel(options: {
     const delay = Math.min(reconnectBaseMs * 2 ** (attempt - 1), reconnectMaxMs);
     const state = report(repo);
     state.state = "degraded";
-    logger.warn("forward channel disconnected; will reconnect", {
+    logger.warn("转发通道：连接断开，将重连", {
       repo,
       code,
       reason,
@@ -328,14 +328,14 @@ export function createForwardChannel(options: {
   return {
     start() {
       if (!config.forward.enabled) {
-        logger.info("forward channel is disabled by configuration");
+        logger.info("转发通道：配置未启用");
         return;
       }
       if (Object.keys(config.repos).length === 0) {
-        logger.info("forward channel has no configured repository");
+        logger.info("转发通道：没有配置仓库");
         return;
       }
-      logger.info("forward channel starting", { repos: Object.keys(config.repos), events: config.forward.events });
+      logger.info("转发通道：启动中", { repos: Object.keys(config.repos), events: config.forward.events });
       for (const repo of Object.keys(config.repos)) void connect(repo);
     },
 
@@ -350,7 +350,7 @@ export function createForwardChannel(options: {
         try {
           connection.socket.close(1000, "plugin stopped");
         } catch (error) {
-          logger.warn("forward channel could not close its socket", { repo, error });
+          logger.warn("转发通道：无法关闭 socket", { repo, error });
         }
         report(repo).state = "stopped";
       }
@@ -361,7 +361,7 @@ export function createForwardChannel(options: {
         activated.delete(repo);
         const outcome = await hooks.remove(repo, known.hookId);
         if (outcome !== "failed") {
-          logger.info("forward channel released its dev webhook", { repo, hookId: known.hookId, outcome });
+          logger.info("转发通道：已释放 dev webhook", { repo, hookId: known.hookId, outcome });
         }
         report(repo).state = "stopped";
       }

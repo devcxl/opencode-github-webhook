@@ -64,7 +64,7 @@ export function createHookLifecycle(input: {
       return "deleted";
     } catch (error) {
       if (isAlreadyGone(error)) return "gone";
-      logger.warn("forward channel could not delete a dev webhook", { repo, hookId, error });
+      logger.warn("转发通道：无法删除 dev webhook", { repo, hookId, error });
       return "failed";
     }
   }
@@ -97,7 +97,7 @@ export function createHookLifecycle(input: {
       try {
         hooks = await github.request<HookRecord[]>("GET", `/repos/${owner}/${name}/hooks`);
       } catch (error) {
-        logger.warn("forward channel could not list hooks to sweep; continuing", { repo, error });
+        logger.warn("转发通道：无法列出 hook 供清扫，继续", { repo, error });
         return { deleted: 0, listFailed: true };
       }
       const forwarderHooks = (Array.isArray(hooks) ? hooks : []).filter((hook) =>
@@ -110,7 +110,7 @@ export function createHookLifecycle(input: {
         const outcome = await remove(repo, id);
         if (outcome === "failed") continue; // 已记日志；继续清扫其余的 hook
         deleted += 1;
-        logger.info("forward channel removed a stale dev webhook", {
+        logger.info("转发通道：已删除陈旧的 dev webhook", {
           repo,
           hookId: id,
           outcome,
@@ -118,7 +118,7 @@ export function createHookLifecycle(input: {
         });
       }
       if (forwarderHooks.length > 0) {
-        logger.info("forward channel swept stale dev webhooks", { repo, deleted });
+        logger.info("转发通道：已清扫陈旧的 dev webhook", { repo, deleted });
       }
       return { deleted, listFailed: false };
     },

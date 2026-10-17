@@ -83,14 +83,14 @@ export function createDeliveryHandler(options: {
     }
 
     if (!verifySignature(secret, raw, headers.get("x-hub-signature-256"))) {
-      logger.warn("rejected delivery: bad signature", { event, deliveryId });
+      logger.warn("投递：拒绝，签名无效", { event, deliveryId });
       return { status: 401, body: { error: "invalid signature" } };
     }
 
     const allowlist = config.listen.hookIdAllowlist;
     const hookId = headers.get("x-github-hook-id");
     if (allowlist.length > 0 && (!hookId || !allowlist.includes(hookId))) {
-      logger.warn("rejected delivery: hook id not allowed", { event, deliveryId, hookId });
+      logger.warn("投递：拒绝，hook id 不在 allowlist", { event, deliveryId, hookId });
       return { status: 401, body: { error: "hook id not allowed" } };
     }
 
@@ -98,7 +98,7 @@ export function createDeliveryHandler(options: {
     try {
       payload = JSON.parse(new TextDecoder().decode(raw));
     } catch {
-      logger.warn("rejected delivery: payload is not JSON", { event, deliveryId });
+      logger.warn("投递：拒绝，payload 不是 JSON", { event, deliveryId });
       return { status: 400, body: { error: "payload is not JSON" } };
     }
 
@@ -113,7 +113,7 @@ export function createDeliveryHandler(options: {
     if (routed.kind === "none") {
       // 被忽略的 delivery 也落一条记录：同一 delivery 重投时，它才会被判成 duplicate 而不是再次忽略。
       const isNew = recordDelivery(db, { ...facts, outcome: "ignored", reason: routed.reason }, now());
-      logger.info("delivery ignored", {
+      logger.info("投递：已忽略", {
         event: facts.event,
         action: facts.action,
         repo: facts.repo,
@@ -141,7 +141,7 @@ export function createDeliveryHandler(options: {
       now(),
     );
 
-    logger.info("delivery handled", {
+    logger.info("投递：已处理", {
       event: facts.event,
       action: facts.action,
       repo: facts.repo,
