@@ -58,7 +58,7 @@ export function createWorkerLoop(options: {
 
     const jobLogger = logger.child({ jobId: job.id, kind: job.kind, repo: job.repo });
     jobLogger.info("作业：已领取", { targetNumber: job.targetNumber, attempts: job.attempts });
-    jobLogger.debug("worker：领取细节", {
+    jobLogger.debug("作业：领取细节", {
       targetNumber: job.targetNumber,
       dedupeKey: job.dedupeKey,
       priority: job.priority,
@@ -74,7 +74,7 @@ export function createWorkerLoop(options: {
       // 预算停止正相反 —— 重试还会再超，只会多花钱（实测见过）—— 所以只有超时才重试（design §9.3）。
       const retryable = outcome.status === "expired" && (outcome.reason ?? "").startsWith("session-timeout");
       if (retryable && job.attempts < config.limits.maxAttempts) {
-        jobLogger.debug("worker：判定可重试，重新排队", {
+        jobLogger.debug("作业：判定可重试，重新排队", {
           attempts: job.attempts,
           maxAttempts: config.limits.maxAttempts,
           reason: outcome.reason,
@@ -85,7 +85,7 @@ export function createWorkerLoop(options: {
         return true;
       }
       if (outcome.status === "expired") {
-        jobLogger.debug("worker：不重试本次超时", {
+        jobLogger.debug("作业：不重试本次超时", {
           attempts: job.attempts,
           maxAttempts: config.limits.maxAttempts,
           reason: outcome.reason,
