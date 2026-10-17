@@ -32,7 +32,7 @@ gh webhook forward --repo devcxl/opencode-github-webhook \
 **真实事件 1**：新建 issue #8 → 转发器投递 → 本插件处理：
 
 ```
-"msg":"delivery handled","event":"issues","action":"opened",
+"msg":"投递：已处理","event":"issues","action":"opened",
 "repo":"devcxl/opencode-github-webhook","deliveryId":"f94f0e6c-c920-11f1-85e6-34c2482c63ba",
 "outcome":"accepted","jobId":"f94f0e6c-…"
 ```
@@ -50,7 +50,7 @@ gh webhook forward --repo devcxl/opencode-github-webhook \
 **真实事件 2**：在 issue #8 上发评论 → 按 M2 的路由表记为忽略：
 
 ```
-"msg":"delivery ignored","event":"issue_comment","action":"created","reason":"event-not-handled:issue_comment"
+"msg":"投递：已忽略","event":"issue_comment","action":"created","reason":"event-not-handled:issue_comment"
 ```
 
 **GitHub 侧看到的投递结果**（我们返回的状态码会回传，所以这是往返闭环的证据）：
@@ -77,14 +77,14 @@ event=ping          status_code=404  delivered_at=2026-10-16T05:17:52.909Z
    gh api repos/{owner}/{repo}/hooks --jq '.[] | "\(.id) \(.config.url)"'
    gh api -X DELETE repos/{owner}/{repo}/hooks/{id}
    ```
-2. **首条 `ping` 投递可能拿到 404，但不是我们返回的**：证据链 —— ① 源码（`cli/gh-webhook` 的 `forwardEvent`）确认 `--url` 存在时 CLI 原样 POST 到该 URL 并回传本地状态码；② 本地对 `/webhook` 投递 ping 返回 **200 并入库**；③ 事件表里**没有** ping 记录 ⇒ 这条 404 来自转发器后端（hook 刚创建、WS 客户端尚未接上时的窗口），与插件无关。为避免以后再靠推理，接收端现在会对未匹配路径记一条 `request to an unknown path`（含 path/method/event）。
+2. **首条 `ping` 投递可能拿到 404，但不是我们返回的**：证据链 —— ① 源码（`cli/gh-webhook` 的 `forwardEvent`）确认 `--url` 存在时 CLI 原样 POST 到该 URL 并回传本地状态码；② 本地对 `/webhook` 投递 ping 返回 **200 并入库**；③ 事件表里**没有** ping 记录 ⇒ 这条 404 来自转发器后端（hook 刚创建、WS 客户端尚未接上时的窗口），与插件无关。为避免以后再靠推理，接收端现在会对未匹配路径记一条 `接收器：收到未知路径的请求`（含 path/method/event）。
 3. **同一 repo 同时只能一人转发**（官方限制）：本次联调期间该仓库的转发被我占用。
 
 ## 5. 复现与清理
 
 ```bash
 # 起实例 → 起转发器 → 触发事件（开 issue / 发评论）→ 观察：
-grep -oE '"msg":"delivery (handled|ignored)"[^}]*' $P/server.log | tail -5
+grep -oE '"msg":"投递：(已处理|已忽略)"[^}]*' $P/server.log | tail -5
 gh api repos/{owner}/{repo}/hooks/{id}/deliveries --jq '.[] | "\(.event) \(.status_code)"'
 # 收尾：停转发器、删遗留 hook、停隔离实例
 ```

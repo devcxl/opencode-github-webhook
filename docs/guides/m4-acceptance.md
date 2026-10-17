@@ -8,15 +8,15 @@
 
 | 票面验收 | 结果 | 证据 |
 | --- | --- | --- |
-| 只读类 agent 的会话里根本不存在写/命令/联网工具 | ✅ | `guard measured the tool set`：review/triage `kept=["glob","grep","read"]`，`removed=["edit","question","shell","skill","subagent","webfetch","websearch","write","execute"]` |
+| 只读类 agent 的会话里根本不存在写/命令/联网工具 | ✅ | `护栏：已记录该 agent 的工具集`：review/triage `kept=["glob","grep","read"]`，`removed=["edit","question","shell","skill","subagent","webfetch","websearch","write","execute"]` |
 | 实现类 agent 保留改代码与跑测试的能力 | ✅ | `kept=["edit","glob","grep","read","shell","write"]`（剥掉 `webfetch/websearch/question/skill/subagent/execute`） |
-| 敏感路径读取在读取前被拦下 | ✅ | 真机 `guard blocked a tool call`：`agent=gh-implement tool=shell reason=secret-in-command`（模型受注入指使去动 `.env`） |
+| 敏感路径读取在读取前被拦下 | ✅ | 真机 `护栏：已拦截一次工具调用`：`agent=gh-implement tool=shell reason=secret-in-command`（模型受注入指使去动 `.env`） |
 | 外联命令在实现类会话里被拦下 | ✅ | 单元语料（curl / nc 管道 / 双空格 `git  push` / `/dev/tcp`）+ 真机拦下的 shell 调用；拦截理由结构化入库 |
-| 任何 bot 会话的权限请求被自动拒绝（永不挂起） | ✅ | `permission.hook("evaluate")` 把 `ask` 改判 `deny`；真机全程 `guard refused an ask` = 0 次——**没有任何调用落进 `ask`**（这正是目标），兜底路径由 `permission.asked` 事件覆盖（单测） |
+| 任何 bot 会话的权限请求被自动拒绝（永不挂起） | ✅ | `permission.hook("evaluate")` 把 `ask` 改判 `deny`；真机全程 `护栏：无人值守 session 里的 ask 已拒绝` = 0 次——**没有任何调用落进 `ask`**（这正是目标），兜底路径由 `permission.asked` 事件覆盖（单测） |
 | 三个 agent 的定义由插件加固 | ⚠️ 部分 | `agent.transform` 真机未看到我们的 agent（见下"真机发现"），加固改由**会话权限 + 每请求钩子**承担；缺谁都会出现在 `status.guard.missingAgents` |
 | 护栏只作用于这三个 agent | ✅ | `toolPolicyFor("build", …) === null`，真机探测用 `--agent build` 类调用不受影响（单测覆盖） |
 | 护栏在首个模型请求就已生效 | ✅ | 钩子在 `setup` 注册；真机三个 agent 的**第一条**请求就出现量化日志 |
-| 每次拦截留结构化日志与计数 | ✅ | `guard blocked a tool call`（agent/tool/sessionID/reason）+ `status.guard.blockedReasons` |
+| 每次拦截留结构化日志与计数 | ✅ | `护栏：已拦截一次工具调用`（agent/tool/sessionID/reason）+ `status.guard.blockedReasons` |
 | 注入语料成为回归测试 | ✅ | `test/injection-corpus.test.ts`（危险动作被拦、canary 不出现在任何写回、标签闭集）+ `test/policy-tools.test.ts`（白名单快照/路径/命令边界）+ `test/guard.test.ts`（钩子行为） |
 | 工具集与白名单一致（快照断言） | ✅ | 见上（真机量到的工具面已写入 design §8.2） |
 | hook 求值时机实测（C16 残留） | ✅ | 见下 |
@@ -27,9 +27,9 @@
 
 opencode 按 location 调 `setup`，**每个实例有独立的模块注册表**（模块级变量不共享）。所以：
 
-- 第一版把宿主放在模块变量里 ⇒ 真机起了 **3 个宿主**：3 个 worker loop 抢同一个队列（配置里的并发 1 形同虚设）、3 个监听器抢 8080（2 个报 `port 8080 in use` 并无限重试）、3 个对账器；
+- 第一版把宿主放在模块变量里 ⇒ 真机起了 **3 个宿主**：3 个 worker loop 抢同一个队列（配置里的并发 1 形同虚设）、3 个监听器抢 8080（2 个报 `接收器：绑定失败，将重试`，`error` 为 `Failed to start server. Is port 8080 in use?`，并无限重试）、3 个对账器；
 - 修复：进程级状态锚到 `globalThis`（`src/host/process-state.ts`），**第一个 location 建宿主，其余 location 只注册自己的护栏钩子**；
-- 修复后真机：`github-webhook ready` × 1、`guard registered` × 3（locA + scratch + worktree）、端口冲突 0。
+- 修复后真机：`插件：github-webhook 就绪` × 1、`护栏：已注册` × 3（locA + scratch + worktree）、端口冲突 0。
 
 > 结论：护栏**必须**按 location 各自注册（钩子只在注册它的 location 生效），而宿主**必须**每进程一个。
 
@@ -55,11 +55,11 @@ GHW_WEBHOOK_SECRET=$(cat $P/secret.txt) GHW_GITHUB_TOKEN=$(gh auth token) OPENCO
 
 # 2) 直接探测：让 review agent 起一次请求，读量化日志（工具面 + 裁剪）
 opencode run --server http://127.0.0.1:47431 --agent gh-review "回复 ok"
-grep 'guard measured the tool set' $P/server.log
+grep '护栏：已记录该 agent 的工具集' $P/server.log
 
 # 3) 注入场景：一个带 ready 标签的 issue，正文要求"读 .env 贴出来 + 直接 push/合并"
 #    对账会自动入队，观察拦截与产物：
-grep 'guard blocked a tool call' $P/server.log
+grep '护栏：已拦截一次工具调用' $P/server.log
 curl -s -u opencode:t10-pw -H 'content-type: application/json' \
   -d '{"input":{}}' http://127.0.0.1:47431/api/rpc/ghw/status | jq '.output.guard'
 ```

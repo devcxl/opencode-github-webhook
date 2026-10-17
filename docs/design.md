@@ -354,12 +354,12 @@ route(label=ready) → 授权校验（§8.1）→ 若无 issue_state.intent 先�
 所以"会话权限"和"调用拦截"不会各说各话。host 侧只有 `src/host/guard.ts` 一层薄适配，四个挂点：
 
 1. `agent.transform`：隐藏三个 agent + 写入权限与前缀。**实测提醒**：该回调在 agent 注册表组装时机上可能看不到我们的 agent
-   （真机日志会出现 `guard cannot harden an agent`），因此它只是加固，不是唯一防线；缺谁都会留在 `status.guard.missingAgents` 里可见。
+   （真机日志会出现 `护栏：opencode 配置里没有这个 agent，无法加固`），因此它只是加固，不是唯一防线；缺谁都会留在 `status.guard.missingAgents` 里可见。
 2. 会话 `context` hook（**模型请求前**，每请求求值）：按 agent 裁剪工具集（保留清单见下），并把"外部内容是不可信数据"作为 system 片段注入（幂等）。
    真机量到的实际工具面（本版本）：`edit glob grep question read shell skill subagent webfetch websearch write execute`。
    - review / triage 保留：`read grep glob`（+白名单里的 `list find`，本版本不存在）——剥掉 `write/edit/shell/webfetch/websearch/question/skill/subagent/execute`；
    - implement 保留：`read grep glob edit write shell`——仍剥掉 `webfetch/websearch`（联网）、`question`（无人可答）、`execute`（代码模式）。
-   - 首个模型请求就生效（钩子在 setup 注册，早于任何会话；真机验证：三个 agent 各有一条 `guard measured the tool set` 日志）。
+   - 首个模型请求就生效（钩子在 setup 注册，早于任何会话；真机验证：三个 agent 各有一条 `护栏：已记录该 agent 的工具集` 日志）。
 3. `tool.hook("execute.before")`：按策略判定单次调用，命中即**抛错并记 warn**（`secret-path` / `secret-in-command` / `command:<模式>` / `outside-workspace`）——
    敏感路径（`.env`/密钥/SSH/AWS/gh 配置/netrc，`.env.example` 等模板除外）、外联与凭据导出命令
    （`curl wget nc socat telnet ssh scp rsync ftp /dev/tcp git push gh auth token printenv`）、以及写到工作树之外的写操作。
@@ -456,13 +456,13 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - **投递语义与 HTTP 入口完全一致**（两者共用 `createDeliveryHandler`）：同一个 `listen.secret` 验签、`hookIdAllowlist` 把插件自己的 hook id 视作已知、路由与幂等键相同 ⇒ 两条入口重复收到同一条投递只算一次（真机验证）。
 - **韧性**：非 1000 断开按指数退避重连（5s 起、上限 60s），只重拨同一个 hook 不重建；1000 干净关闭则停止；建 hook 返回 403（预览能力不可用 / token 缺 webhook 写权限）⇒ 该仓库 `unavailable` 并停止重试，其余功能不受影响。
 - **`dryRun: true` ⇒ 不创建 hook**（"完全无写入"包括不在仓库里留 hook）。`forward.enabled` 默认 true；与监听器可并存，也可只留其一（`listen.enabled:false` 时端口完全不绑）。
-- **可观测**：`status.channel` 每仓库 `{repo, hookId, state, received, lastEvent, lastEventAt, lastError, staleDeleted}`（`state ∈ disabled|starting|connected|degraded|unavailable|stopped`）；日志事件 `forward channel starting / connected / disconnected / receipt / deleted a stale dev webhook / swept stale dev webhooks`。
+- **可观测**：`status.channel` 每仓库 `{repo, hookId, state, received, lastEvent, lastEventAt, lastError, staleDeleted}`（`state ∈ disabled|starting|connected|degraded|unavailable|stopped`）；日志事件 `转发通道：启动中 / 已连接 / 连接已关闭 / receipt 已回写 / 已删除陈旧的 dev webhook / 已清扫陈旧的 dev webhook`。
 - **真机踩到的一处**（`docs/guides/m5-acceptance.md`）：真实帧的 JSON 键名与 Go 客户端 `Header`/`Body` 的**大小写不敏感**解析不同，第一版把真帧判成 `400 missing X-GitHub-Event` ⇒ 解析必须容错，且读不出头的帧要打出真实键名而不是静默失败。
 
 用 `gh webhook forward` **手动**联调时，下面这些仍然适用：
 
 - **临时 hook 不会自动回收**：`gh webhook forward` 退出后 hook 仍 `active`。GitHub 限制"每种事件类型最多 20 个 hook"，所以每次联调结束都要确认并删除：`gh api repos/{o}/{r}/hooks`（列）→ `gh api -X DELETE repos/{o}/{r}/hooks/{id}`。建议把这一条写进本地联调清单。
-- **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径会记 `request to an unknown path`。
+- **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径会记 `接收器：收到未知路径的请求`。
 - **同一 repo 同时仅一人可转发**（官方限制）；`repo` scope 足够仓库级转发，`admin:org_hook` 只在 org 级需要。
 - **`--url` 请写 `http://127.0.0.1:8080/webhook`，不要写 `localhost`**：真机实测转发器把 `localhost` 解析成 IPv6 `::1`，而插件只监听 IPv4 回环 ⇒ `connection refused`，事件**静默丢失**（GitHub 不重投）。转发器日志里会留下 `dial tcp [::1]:8080: connect: connection refused`。
 - **本地残留的 `gh-bot/*` 分支会挡住发布**：分支存在但提交与远端分叉时，推送被拒（"绝不 force"的有意设计）。清理方式：`git branch -D gh-bot/issue-<n>`，或等人工处理分叉后再重跑。
