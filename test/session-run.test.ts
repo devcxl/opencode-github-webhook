@@ -19,6 +19,7 @@ interface State {
   guardActive: boolean;
   lastMessageId: string | null;
   counter: number;
+  costCalls: number;
 }
 
 let state: State;
@@ -39,6 +40,7 @@ function reset(options: {
     guardActive: options.guardActive ?? true,
     lastMessageId: null,
     counter: 0,
+    costCalls: 0,
   };
 }
 
@@ -71,6 +73,7 @@ function makeRuntime(): BotSessionRuntime {
       return state.texts.shift() ?? "";
     },
     async cost() {
+      state.costCalls += 1;
       return state.cost;
     },
     ownsSession() {
@@ -82,6 +85,26 @@ function makeRuntime(): BotSessionRuntime {
 
 const VALID = ["```json", JSON.stringify({ summary: "ok", verdict: "ok", comments: [] }), "```"].join("\n");
 
+interface CapturedLine {
+  level?: string;
+  msg?: string;
+  [key: string]: unknown;
+}
+
+/** 复用 logger 的 write 注入缝：只捕获行，不写 stdout。 */
+function captureDebug(): { lines: CapturedLine[]; logger: ReturnType<typeof createLogger> } {
+  const lines: CapturedLine[] = [];
+  const captured = createLogger({
+    level: "debug",
+    write: (line) => lines.push(JSON.parse(line) as CapturedLine),
+  });
+  return { lines, logger: captured };
+}
+
+function sessionDebugCount(lines: CapturedLine[]): number {
+  return lines.filter((line) => line.level === "debug" && line.msg?.startsWith("会话：")).length;
+}
+
 async function run(
   db: ReturnType<typeof openDatabase>,
   options: {
@@ -90,6 +113,8 @@ async function run(
     perJobTokens?: number;
     dailyTokens?: number;
     budget?: boolean;
+    budgetPollMs?: number;
+    logger?: ReturnType<typeof createLogger>;
   } = {},
 ): Promise<{ ok: boolean; error?: unknown }> {
   const input: ContractSessionInput<unknown> = {
@@ -117,7 +142,10 @@ async function run(
         }),
   };
   try {
-    await runContractSession({ runtime: makeRuntime(), logger, budgetPollMs: 5 }, input);
+    await runContractSession(
+      { runtime: makeRuntime(), logger: options.logger ?? logger, budgetPollMs: options.budgetPollMs ?? 5 },
+      input,
+    );
     return { ok: true };
   } catch (error) {
     return { ok: false, error };
@@ -215,5 +243,48 @@ describe("contract session under budget ceilings", () => {
     expect(ok).toBe(true);
     expect(budgetSummary(db, budgetDay(Date.now())).runs).toBe(0);
     db.close();
+  });
+
+  test("logs the budget stop reason once when a session outspends one job", async () => {
+    const capture = captureDebug();
+    reset({ text: VALID, cost: { usd: 0.5, tokens: 900 }, waitMs: 200 });
+    const db = openDatabase(tempDbPath());
+
+    const { ok, error } = await run(db, { perJobUsd: 0.1, budgetPollMs: 5, logger: capture.logger });
+
+    expect(ok).toBe(false);
+    expect(error).toMatchObject({ status: "expired", reason: "budget" });
+    const stopLines = capture.lines.filter((line) => line.msg === "会话：单任务预算超限，打断会话");
+    expect(stopLines).toHaveLength(1);
+    expect(stopLines[0]).toMatchObject({
+      level: "debug",
+      sessionId: "ses_budget_1",
+      tripped: "usd",
+      spend: { usd: 0.5, limitUsd: 0.1, tokens: 900, limitTokens: 10_000_000 },
+    });
+    db.close();
+  });
+
+  test("does not emit a debug line per budget poll tick", async () => {
+    const fast = captureDebug();
+    reset({ text: VALID, cost: { usd: 0.01, tokens: 10 }, waitMs: 200 });
+    const fastDb = openDatabase(tempDbPath());
+    expect((await run(fastDb, { budgetPollMs: 5, logger: fast.logger })).ok).toBe(true);
+    const fastPolls = state.costCalls;
+    fastDb.close();
+
+    const slow = captureDebug();
+    reset({ text: VALID, cost: { usd: 0.01, tokens: 10 }, waitMs: 200 });
+    const slowDb = openDatabase(tempDbPath());
+    expect((await run(slowDb, { budgetPollMs: 50, logger: slow.logger })).ok).toBe(true);
+    const slowPolls = state.costCalls;
+    slowDb.close();
+
+    // 两次轮询频率差了十倍，成本采样次数随之变化……
+    expect(fastPolls).toBeGreaterThan(slowPolls);
+    expect(sessionDebugCount(fast.lines)).toBeLessThan(fastPolls);
+    // ……但 debug 行数完全一致：等待与预算只在状态变化处记录。
+    expect(sessionDebugCount(fast.lines)).toBe(sessionDebugCount(slow.lines));
+    expect(sessionDebugCount(fast.lines)).toBeGreaterThan(0);
   });
 });

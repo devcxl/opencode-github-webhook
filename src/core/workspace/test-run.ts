@@ -70,10 +70,12 @@ export async function runTestCommand(input: {
     stdout: "pipe",
     stderr: "pipe",
   });
+  input.logger?.debug("工作区：测试命令已启动", { command: input.command, cwd: input.cwd, timeoutMs });
 
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
+    input.logger?.debug("工作区：测试命令超时，正在终止", { command: input.command, timeoutMs });
     child.kill();
   }, timeoutMs);
 
@@ -85,10 +87,19 @@ export async function runTestCommand(input: {
     ]);
     const combined = `${stdout}${stderr ? `\n${stderr}` : ""}`;
     // 124 沿用 `timeout(1)` 的退出码约定：调用方一眼能区分"超时"和"测试失败"。
+    const resolvedExitCode = timedOut ? 124 : exitCode;
+    const durationMs = Date.now() - started;
+    input.logger?.debug("工作区：测试命令已结束", {
+      command: input.command,
+      exitCode: resolvedExitCode,
+      durationMs,
+      timedOut,
+      outputChars: combined.length,
+    });
     return {
       command: input.command,
-      exitCode: timedOut ? 124 : exitCode,
-      durationMs: Date.now() - started,
+      exitCode: resolvedExitCode,
+      durationMs,
       outputTail: combined.slice(-MAX_TAIL_CHARS),
       timedOut,
     };

@@ -33,6 +33,12 @@ export async function inspectWorktree(input: {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
+  input.logger?.debug("工作区：worktree 状态已检查", {
+    path: input.path,
+    commits: commits.length,
+    uncommitted: uncommitted.length,
+    diffStat: changedFilesSummary || null,
+  });
   return { commits, changedFilesSummary, uncommitted };
 }
 
@@ -47,11 +53,18 @@ export async function commitWorktreeChanges(input: {
 }): Promise<boolean> {
   const git = { cwd: input.path, logger: input.logger };
   const dirty = (await runGitOrThrow(["status", "--porcelain"], git)).stdout.trim();
-  if (dirty.length === 0) return false;
+  if (dirty.length === 0) {
+    input.logger?.debug("工作区：没有未提交的改动", { path: input.path });
+    return false;
+  }
 
   await runGitOrThrow(["add", "-A"], git);
   const staged = await runGit(["diff", "--cached", "--quiet"], git);
-  if (staged.code === 0) return false; // 没有暂存内容（例如改的全是被忽略的文件）
+  if (staged.code === 0) {
+    // 没有暂存内容（例如改的全是被忽略的文件）
+    input.logger?.debug("工作区：改动全被忽略，跳过提交", { path: input.path });
+    return false;
+  }
 
   await runGitOrThrow(
     [

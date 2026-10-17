@@ -64,6 +64,12 @@ export function createSessionRuntime(options: {
       })) as { id?: string };
       if (!info?.id) throw new Error("session.create returned no id");
       botSessions.add(info.id);
+      logger.debug("会话：宿主已创建会话", {
+        sessionId: info.id,
+        agent: input.agent,
+        directory: input.directory,
+        guarded: Boolean(policy),
+      });
       return { id: info.id };
     },
 
@@ -74,10 +80,21 @@ export function createSessionRuntime(options: {
     async ensureLocationActive(directory, gateOptions) {
       const timeoutMs = gateOptions?.timeoutMs ?? 5000;
       const pollMs = gateOptions?.pollMs ?? 250;
-      const deadline = Date.now() + timeoutMs;
+      const started = Date.now();
+      const deadline = started + timeoutMs;
+      let attempts = 0;
       for (;;) {
+        attempts += 1;
         try {
-          if (await isLocationActive(directory)) return true;
+          if (await isLocationActive(directory)) {
+            logger.debug("会话：guard 激活闸门已通过", {
+              directory,
+              attempts,
+              waitedMs: Date.now() - started,
+              timeoutMs,
+            });
+            return true;
+          }
         } catch (error) {
           logger.warn("会话：等待 guard 时 plugin.list 失败", { directory, error });
         }
@@ -94,18 +111,27 @@ export function createSessionRuntime(options: {
     },
 
     async wait(sessionID, waitOptions: WaitOptions) {
+      const started = Date.now();
+      logger.debug("会话：开始等待会话空闲", { sessionID, timeoutMs: waitOptions.timeoutMs });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<"timeout">((resolve) => {
         timer = setTimeout(() => resolve("timeout"), waitOptions.timeoutMs);
       });
       try {
-        return await Promise.race([
+        const outcome = await Promise.race([
           (async () => {
             await ctx.session.wait({ sessionID });
             return "idle" as const;
           })(),
           timeout,
         ]);
+        logger.debug(outcome === "timeout" ? "会话：等待空闲超时" : "会话：会话已空闲", {
+          sessionID,
+          outcome,
+          timeoutMs: waitOptions.timeoutMs,
+          waitedMs: Date.now() - started,
+        });
+        return outcome;
       } catch (error) {
         logger.warn("会话：session.wait 失败", { sessionID, error });
         return "timeout";
@@ -117,6 +143,7 @@ export function createSessionRuntime(options: {
     async interrupt(sessionID) {
       try {
         await ctx.session.interrupt({ sessionID });
+        logger.debug("会话：已打断会话", { sessionID });
       } catch (error) {
         logger.warn("会话：session.interrupt 失败", { sessionID, error });
       }
@@ -132,10 +159,18 @@ export function createSessionRuntime(options: {
       const since = textOptions?.since ?? null;
       const graceMs = textOptions?.graceMs ?? 5000;
       const pollMs = textOptions?.pollMs ?? 150;
-      const deadline = Date.now() + graceMs;
+      const started = Date.now();
+      const deadline = started + graceMs;
       for (;;) {
         const entry = collector.latest(sessionID);
-        if (entry && entry.assistantMessageID !== since) return entry.text;
+        if (entry && entry.assistantMessageID !== since) {
+          logger.debug("会话：已收到助手文本", {
+            sessionID,
+            chars: entry.text.length,
+            waitedMs: Date.now() - started,
+          });
+          return entry.text;
+        }
         if (Date.now() >= deadline) {
           logger.warn("会话：没有收到该 session 的助手文本", { sessionID, since, graceMs });
           return entry && entry.assistantMessageID !== since ? entry.text : null;
