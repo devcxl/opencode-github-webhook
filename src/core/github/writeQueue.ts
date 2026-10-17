@@ -18,6 +18,7 @@ export function createWriteQueue(options: {
   sleep?: (ms: number) => Promise<void>;
 }): WriteQueue {
   const now = options.now ?? Date.now;
+  const logger = options.logger;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let chain: Promise<unknown> = Promise.resolve();
   let lastStart: number | null = null;
@@ -29,14 +30,28 @@ export function createWriteQueue(options: {
     },
     run<T>(label: string, action: () => Promise<T>): Promise<T> {
       pending += 1;
+      logger.debug("写回：写请求已排队", { label, pending });
       const result = chain.then(async () => {
+        const startedAt = now();
         if (lastStart !== null) {
           const waitFor = lastStart + options.minIntervalMs - now();
-          if (waitFor > 0) await sleep(waitFor);
+          if (waitFor > 0) {
+            logger.debug("写回：等待节流", { label, waitMs: waitFor });
+            await sleep(waitFor);
+          }
         }
         lastStart = now();
         try {
-          return await action();
+          const value = await action();
+          logger.debug("写回：写请求已完成", { label, durationMs: now() - startedAt });
+          return value;
+        } catch (error) {
+          logger.debug("写回：写请求失败，继续后续写", {
+            label,
+            durationMs: now() - startedAt,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          throw error;
         } finally {
           pending -= 1;
         }

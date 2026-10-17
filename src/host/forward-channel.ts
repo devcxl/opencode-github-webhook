@@ -136,7 +136,14 @@ export function createForwardChannel(options: {
   /** 解出一帧交给该仓库的 delivery handler，并把结果作为 receipt 回写（GitHub 会展示它）。 */
   function handleFrame(repo: string, message: string | Uint8Array): void {
     const connection = live.get(repo);
-    if (!connection) return;
+    if (!connection) {
+      // 断连与重连之间到达的帧无处可去：GitHub 不重投，记下它为什么被丢。
+      logger.debug("转发通道：frame 到达时没有活跃连接，已丢弃", {
+        repo,
+        bytes: typeof message === "string" ? message.length : message.byteLength,
+      });
+      return;
+    }
     const state = report(repo);
     let frame: ForwardFrame;
     try {
@@ -185,10 +192,16 @@ export function createForwardChannel(options: {
       return;
     }
 
+    logger.debug("转发通道：开始建立连接", { repo, events: config.forward.events });
     try {
       const swept = await hooks.sweepStale(repo);
       state.staleDeleted += swept.deleted;
       if (swept.listFailed) state.lastError = "hook list failed";
+      logger.debug("转发通道：陈旧 hook 清扫完成", {
+        repo,
+        deleted: swept.deleted,
+        listFailed: swept.listFailed,
+      });
       const hook = await hooks.create(repo);
       const hookId = Number(hook.id);
       const wsUrl = hook.ws_url;
@@ -226,6 +239,7 @@ export function createForwardChannel(options: {
    */
   function dial(repo: string, hookId: number, wsUrl: string, activate: boolean): void {
     const state = report(repo);
+    logger.debug("转发通道：正在拨号", { repo, hookId, activate });
     let socket: WebSocket;
     try {
       socket = new WebSocket(wsUrl, { headers: { authorization: token } });
@@ -239,11 +253,13 @@ export function createForwardChannel(options: {
     live.set(repo, { socket, hookId, deliver: deliveryFor(hookId) });
 
     socket.onopen = () => {
+      const previous = state.state;
       disconnects.delete(repo);
       state.lastError = null;
       if (!activate) {
         state.state = "connected";
         logger.info("转发通道：已重连", { repo, hookId });
+        logger.debug("转发通道：连接状态迁移", { repo, hookId, from: previous, to: "connected", activate });
         return;
       }
       // 先连接、后激活：socket 起来之前投递的事件会丢。
@@ -254,6 +270,7 @@ export function createForwardChannel(options: {
           state.state = "connected";
           state.lastError = null;
           logger.info("转发通道：已连接", { repo, hookId, events: config.forward.events });
+          logger.debug("转发通道：连接状态迁移", { repo, hookId, from: previous, to: "connected", activate });
         })
         .catch((error) => {
           state.lastError = messageOf(error);
@@ -282,15 +299,33 @@ export function createForwardChannel(options: {
       logger.warn("转发通道：socket 出错", { repo, hookId, event: String(event) });
     };
     socket.onclose = (event) => {
+      const previous = state.state;
       live.delete(repo);
       if (state.state === "unavailable") {
         // hook 不是我们能激活的；继续如实上报，而不是报成一次干净的停止。
         logger.info("转发通道：连接已关闭", { repo, hookId, code: event.code, state: "unavailable" });
+        logger.debug("转发通道：连接状态迁移", {
+          repo,
+          hookId,
+          from: previous,
+          to: "unavailable",
+          code: event.code,
+          reason: event.reason,
+        });
         return;
       }
       if (stopping || event.code === 1000) {
         state.state = "stopped";
         logger.info("转发通道：连接已关闭", { repo, hookId, code: event.code });
+        logger.debug("转发通道：连接状态迁移", {
+          repo,
+          hookId,
+          from: previous,
+          to: "stopped",
+          code: event.code,
+          reason: event.reason,
+          stopping,
+        });
         return;
       }
       scheduleReconnect(repo, event.code, event.reason);
@@ -307,6 +342,7 @@ export function createForwardChannel(options: {
     disconnects.set(repo, attempt);
     const delay = Math.min(reconnectBaseMs * 2 ** (attempt - 1), reconnectMaxMs);
     const state = report(repo);
+    const previous = state.state;
     state.state = "degraded";
     logger.warn("转发通道：连接断开，将重连", {
       repo,
@@ -314,6 +350,16 @@ export function createForwardChannel(options: {
       reason,
       attempt,
       retryInMs: delay,
+    });
+    logger.debug("转发通道：重连已排定", {
+      repo,
+      from: previous,
+      to: "degraded",
+      code,
+      reason,
+      attempt,
+      retryInMs: delay,
+      activate: !activated.has(repo),
     });
     const timer = setTimeout(() => {
       reconnectTimers.delete(repo);
@@ -341,6 +387,10 @@ export function createForwardChannel(options: {
 
     async stop() {
       stopping = true;
+      logger.debug("转发通道：正在停止", {
+        live: [...live.keys()],
+        knownHooks: [...knownHooks.keys()],
+      });
       for (const [repo, timer] of [...reconnectTimers.entries()]) {
         clearTimeout(timer);
         reconnectTimers.delete(repo);
