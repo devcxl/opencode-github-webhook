@@ -1,9 +1,13 @@
 import type { Database } from "bun:sqlite";
 import type { Config } from "../core/config.ts";
 import type { GitHubClient } from "../core/github/client.ts";
-import { parseRepo } from "../core/repo.ts";
 import type { Logger } from "../core/log.ts";
 import { createDeliveryHandler, type DeliveryHandler } from "./delivery.ts";
+import { decodeDelivery, decodeFrame, encodeReceipt, frameHeaders, type ForwardFrame } from "./forward-frames.ts";
+import { createHookLifecycle, isForbidden, messageOf } from "./forward-hooks.ts";
+
+export { FORWARDER_URL_PREFIX } from "./forward-hooks.ts";
+export type { ForwardFrame } from "./forward-frames.ts";
 
 /**
  * The forward channel (ADR 0004, spec #22): the plugin creates the dev webhook itself, dials the
@@ -12,6 +16,8 @@ import { createDeliveryHandler, type DeliveryHandler } from "./delivery.ts";
  *
  * The protocol is taken from `cli/gh-webhook` v0.2.0 (`webhook/create_webhook.go`,
  * `webhook/forward.go`); ADR 0004 records the contract, its provenance and the accepted risks.
+ * This file is the per-repository connection state machine: the wire format lives in
+ * `forward-frames.ts` and the dev webhook's whole life in `forward-hooks.ts`.
  */
 
 export type ChannelState = "disabled" | "starting" | "connected" | "degraded" | "unavailable" | "stopped";
@@ -35,63 +41,6 @@ export interface ForwardChannel {
   status(): ChannelReport[];
 }
 
-/** GitHub's forwarding service puts its hook on this host; that is what the sweep looks for. */
-export const FORWARDER_URL_PREFIX = "https://webhook-forwarder.github.com";
-
-/**
- * The wire shape of every frame, in both directions (see ADR 0004).
- *
- * The Go client decodes with `encoding/json`, which matches field names case-insensitively — so the
- * key it writes is not guaranteed to be exactly `Header`/`Body`. Live evidence (M5 acceptance): the
- * first real frame did not carry `Header`/`Body` as spelled here and was rejected as "missing
- * X-GitHub-Event". Parsing therefore accepts the plausible spellings, and a frame we cannot read is
- * logged with its real keys instead of failing silently.
- */
-export interface ForwardFrame {
-  Header?: Record<string, string[]>;
-  header?: Record<string, string[]>;
-  headers?: Record<string, string[]>;
-  Body?: string;
-  body?: string;
-}
-
-function frameHeaders(frame: ForwardFrame): Record<string, string[]> | undefined {
-  return frame.Header ?? frame.header ?? frame.headers;
-}
-
-function frameBody(frame: ForwardFrame): string {
-  return frame.Body ?? frame.body ?? "";
-}
-
-interface HookRecord {
-  id?: number;
-  ws_url?: string;
-  url?: string;
-  config?: { url?: string };
-}
-
-function messageOf(error: unknown): string {
-  return String((error as Error)?.message ?? "");
-}
-
-/** GitHub answers 404 when the hook is already gone: deleting twice is not an error. */
-function isAlreadyGone(error: unknown): boolean {
-  return /\bfailed with 404\b/.test(messageOf(error));
-}
-
-/** 403 is the forwarding preview declining: retrying cannot succeed. */
-function isForbidden(error: unknown): boolean {
-  return /\bfailed with 403\b/.test(messageOf(error));
-}
-
-function headersFromFrame(header: Record<string, string[]> | undefined): Headers {
-  const headers = new Headers();
-  for (const [name, values] of Object.entries(header ?? {})) {
-    for (const value of Array.isArray(values) ? values : [String(values)]) headers.append(name, value);
-  }
-  return headers;
-}
-
 export function createForwardChannel(options: {
   config: Config;
   db: Database;
@@ -106,6 +55,8 @@ export function createForwardChannel(options: {
 }): ForwardChannel {
   const { config, db, logger, github, secret, token } = options;
   const now = options.now ?? Date.now;
+
+  const hooks = createHookLifecycle({ github, logger, secret, events: config.forward.events });
 
   const reports = new Map<string, ChannelReport>(
     Object.keys(config.repos).map((repo) => [
@@ -161,89 +112,13 @@ export function createForwardChannel(options: {
     });
   }
 
-  async function createHook(repo: string): Promise<HookRecord> {
-    const { owner, name } = parseRepo(repo);
-    return await github.request<HookRecord>("POST", `/repos/${owner}/${name}/hooks`, {
-      body: {
-        name: "cli",
-        events: config.forward.events,
-        active: false,
-        config: { content_type: "json", insecure_ssl: "0", secret },
-      },
-    });
-  }
-
-  /**
-   * Delete the dev webhooks an earlier run (or a crashed one) left behind.
-   *
-   * GitHub's forwarder hooks never expire and the platform caps 20 hooks per event type, so leaving
-   * them around eventually breaks forwarding for everyone. We cannot reuse them either: the
-   * `ws_url` only comes from the create response, so a stale hook is always rebuilt.
-   *
-   * The operator accepted (ADR 0004) that this also removes hooks a human created with
-   * `gh webhook forward` — the rule stays simple and every deletion is logged with its id.
-   */
-  async function sweepStaleHooks(repo: string): Promise<void> {
-    const state = report(repo);
-    const { owner, name } = parseRepo(repo);
-    let hooks: HookRecord[];
-    try {
-      hooks = await github.request<HookRecord[]>("GET", `/repos/${owner}/${name}/hooks`);
-    } catch (error) {
-      state.lastError = "hook list failed";
-      logger.warn("forward channel could not list hooks to sweep; continuing", { repo, error });
-      return;
-    }
-    const forwarderHooks = (Array.isArray(hooks) ? hooks : []).filter((hook) =>
-      String(hook.config?.url ?? hook.url ?? "").startsWith(FORWARDER_URL_PREFIX),
-    );
-    for (const hook of forwarderHooks) {
-      const id = Number(hook.id);
-      if (!Number.isFinite(id)) continue;
-      const outcome = await deleteForwarderHook(repo, id);
-      if (outcome === "failed") continue; // logged; keep sweeping the rest
-      state.staleDeleted += 1;
-      logger.info("forward channel removed a stale dev webhook", { repo, hookId: id, outcome, url: hook.config?.url });
-    }
-    if (forwarderHooks.length > 0) {
-      logger.info("forward channel swept stale dev webhooks", { repo, deleted: state.staleDeleted });
-    }
-  }
-
-  /**
-   * Delete one dev webhook. Idempotent: closing the socket with code 1000 makes GitHub drop the
-   * hook by itself (live evidence), so a 404 means "already done", not "failed".
-   */
-  async function deleteForwarderHook(repo: string, hookId: number): Promise<"deleted" | "gone" | "failed"> {
-    const { owner, name } = parseRepo(repo);
-    try {
-      await github.request("DELETE", `/repos/${owner}/${name}/hooks/${hookId}`);
-      return "deleted";
-    } catch (error) {
-      if (isAlreadyGone(error)) return "gone";
-      logger.warn("forward channel could not delete a dev webhook", { repo, hookId, error });
-      return "failed";
-    }
-  }
-
-  async function activateHook(repo: string, hookId: number): Promise<void> {
-    const { owner, name } = parseRepo(repo);
-    await github.request("PATCH", `/repos/${owner}/${name}/hooks/${hookId}`, { body: { active: true } });
-  }
-
   /**
    * GitHub shows this status code on the hook's delivery page: the receipt is the operator's view,
    * outside the local logs, of whether we accepted the event.
    */
   function sendReceipt(repo: string, socket: WebSocket, result: { status: number; body: Record<string, unknown> }): void {
     try {
-      socket.send(
-        JSON.stringify({
-          Status: result.status,
-          Header: { "Content-Type": ["application/json"] },
-          Body: Buffer.from(JSON.stringify(result.body), "utf8").toString("base64"),
-        }),
-      );
+      socket.send(encodeReceipt(result));
     } catch (error) {
       // The socket can be closing while a frame is still being handled; the delivery is already
       // recorded locally, so a failed receipt must not break the channel.
@@ -257,15 +132,14 @@ export function createForwardChannel(options: {
     const state = report(repo);
     let frame: ForwardFrame;
     try {
-      frame = JSON.parse(typeof message === "string" ? message : new TextDecoder().decode(message)) as ForwardFrame;
+      frame = decodeFrame(message);
     } catch (error) {
       state.lastError = "frame is not JSON";
       logger.warn("forward channel got a frame that is not JSON", { repo, error });
       return;
     }
 
-    const headers = headersFromFrame(frameHeaders(frame));
-    const raw = new Uint8Array(Buffer.from(frameBody(frame), "base64"));
+    const { headers, raw } = decodeDelivery(frame);
     if (!headers.get("x-github-event")) {
       logger.warn("forward channel got a frame without GitHub headers", {
         repo,
@@ -300,8 +174,10 @@ export function createForwardChannel(options: {
     }
 
     try {
-      await sweepStaleHooks(repo);
-      const hook = await createHook(repo);
+      const swept = await hooks.sweepStale(repo);
+      state.staleDeleted += swept.deleted;
+      if (swept.listFailed) state.lastError = "hook list failed";
+      const hook = await hooks.create(repo);
       const hookId = Number(hook.id);
       const wsUrl = hook.ws_url;
       if (!Number.isFinite(hookId) || !wsUrl) {
@@ -319,7 +195,7 @@ export function createForwardChannel(options: {
       state.lastError = message;
       // 403 is the forwarding preview declining to install a hook for this account or token scope:
       // retrying cannot succeed, so the repo stays "unavailable" until the operator fixes it.
-      if (/\bfailed with 403\b/.test(message)) {
+      if (isForbidden(error)) {
         state.state = "unavailable";
         logger.error("forward channel is not available for this repository", {
           repo,
@@ -360,7 +236,8 @@ export function createForwardChannel(options: {
         return;
       }
       // Connect first, activate second: events delivered before the socket is up would be lost.
-      void activateHook(repo, hookId)
+      void hooks
+        .activate(repo, hookId)
         .then(() => {
           activated.add(repo);
           state.state = "connected";
@@ -473,7 +350,7 @@ export function createForwardChannel(options: {
       for (const [repo, known] of [...knownHooks.entries()]) {
         knownHooks.delete(repo);
         activated.delete(repo);
-        const outcome = await deleteForwarderHook(repo, known.hookId);
+        const outcome = await hooks.remove(repo, known.hookId);
         if (outcome !== "failed") {
           logger.info("forward channel released its dev webhook", { repo, hookId: known.hookId, outcome });
         }
