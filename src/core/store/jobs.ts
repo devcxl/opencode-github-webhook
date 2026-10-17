@@ -310,13 +310,6 @@ export function finishJob(db: Database, input: FinishInput, now = Date.now()): v
   );
 }
 
-export function updateJobSession(db: Database, id: string, patch: { sessionId?: string; directory?: string; branch?: string }): void {
-  db.run(
-    "update jobs set session_id = coalesce(?, session_id), directory = coalesce(?, directory), branch = coalesce(?, branch) where id = ?",
-    [patch.sessionId ?? null, patch.directory ?? null, patch.branch ?? null, id],
-  );
-}
-
 export interface RecoveryResult {
   requeued: number;
   failed: number;

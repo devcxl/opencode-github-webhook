@@ -7,7 +7,6 @@ import type { Logger } from "../log.ts";
 import { implementResult, type ImplementResult } from "../output/schema.ts";
 import { buildImplementPrompt, IMPLEMENT_RETRY_PROMPT } from "../prompt/implement.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
-import { appendJobEvent } from "../store/db.ts";
 import type { Job } from "../store/jobs.ts";
 import { commitWorktreeChanges, inspectWorktree } from "../workspace/branch.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
