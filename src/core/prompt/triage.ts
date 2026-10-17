@@ -1,3 +1,4 @@
+import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
 
 export interface TriagePromptInput {
@@ -51,18 +52,8 @@ export function buildTriagePrompt(input: TriagePromptInput): string {
     "",
     "## Output",
     "Answer with exactly one fenced json block and nothing after it, matching this shape:",
-    "```json",
-    CONTRACT,
-    "```",
+    ...contractFence(CONTRACT),
   ].join("\n");
 }
 
-export const TRIAGE_RETRY_PROMPT = (errors: string[]): string =>
-  [
-    "Your previous answer did not contain a JSON block that matches the contract.",
-    `Problems: ${errors.slice(0, 3).join("; ")}`,
-    "Reply with exactly one fenced json block and nothing else.",
-    "```json",
-    CONTRACT,
-    "```",
-  ].join("\n");
+export const TRIAGE_RETRY_PROMPT = retryPromptFor(CONTRACT);

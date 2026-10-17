@@ -1,3 +1,4 @@
+import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
 const IMPLEMENT_CONTRACT = `{
   "outcome": "implemented | needs_info | refused",
@@ -51,18 +52,8 @@ export function buildImplementPrompt(input: ImplementPromptInput): string {
     "## Output",
     "Your **final message must contain the fenced json block and nothing else**: do not narrate your work, do not summarise in prose.",
     "Answer with exactly one fenced json block, matching this shape:",
-    "```json",
-    IMPLEMENT_CONTRACT,
-    "```",
+    ...contractFence(IMPLEMENT_CONTRACT),
   ].join("\n");
 }
 
-export const IMPLEMENT_RETRY_PROMPT = (errors: string[]): string =>
-  [
-    "Your previous answer did not contain a JSON block that matches the contract.",
-    `Problems: ${errors.slice(0, 3).join("; ")}`,
-    "Reply with exactly one fenced json block and nothing else.",
-    "```json",
-    IMPLEMENT_CONTRACT,
-    "```",
-  ].join("\n");
+export const IMPLEMENT_RETRY_PROMPT = retryPromptFor(IMPLEMENT_CONTRACT);

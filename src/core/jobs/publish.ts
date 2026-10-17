@@ -13,6 +13,7 @@ import type { WorkResult } from "../output/schema.ts";
 import type { ModelRef } from "../session/runtime.ts";
 import type { PushBranchResult } from "../workspace/push.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
+import { sessionFooter } from "./session-footer.ts";
 
 /** The reply to post for a result that produced no code (design §7 W3). */
 export function buildReplyComment(result: WorkResult): string {
@@ -61,13 +62,6 @@ function describeTests(input: PullRequestBodyInput): string {
 
 /** The draft pull request body: what a reviewer needs before reading a single diff line. */
 export function buildPullRequestBody(input: PullRequestBodyInput): string {
-  const footer: string[] = [];
-  if (input.model) footer.push(`模型 ${input.model.providerID}/${input.model.id}`);
-  if (input.cost) {
-    footer.push(input.cost.usd > 0 ? `成本 $${input.cost.usd.toFixed(4)}（${input.cost.tokens} tokens）` : `${input.cost.tokens} tokens`);
-  }
-  footer.push(`会话 ${input.sessionId}`);
-
   return [
     "🤖 自动实现（草稿，未经人工审阅）",
     "",
@@ -77,7 +71,7 @@ export function buildPullRequestBody(input: PullRequestBodyInput): string {
     `- 分支：\`${input.branch}\`（基于 \`${input.baseRef}\`；${input.commits} 个提交，${input.changedFiles || "无改动统计"}）`,
     `- 测试：${describeTests(input)}`,
     "",
-    `_${footer.join(" · ")}_`,
+    `_${sessionFooter(input)}_`,
   ].join("\n");
 }
 

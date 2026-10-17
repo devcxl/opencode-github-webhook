@@ -13,11 +13,11 @@ import type { JobHandler, JobOutcome } from "./types.ts";
 import type { Logger } from "../log.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
-import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
-import { ContractSessionError, runContractSession } from "./session-run.ts";
+import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
+import { budgetLimits, runContractSession } from "./session-run.ts";
+import { sessionFooter } from "./session-footer.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
-import { spentToday } from "../store/budget.ts";
 import { appendJobEvent } from "../store/db.ts";
 import type { Job } from "../store/jobs.ts";
 import type { Workspace, WorkspaceRequest } from "../workspace/provision.ts";
@@ -59,13 +59,7 @@ export function buildReviewBody(input: {
     }
   }
 
-  const footer: string[] = [];
-  if (input.model) footer.push(`模型 ${input.model.providerID}/${input.model.id}`);
-  if (input.cost) {
-    footer.push(input.cost.usd > 0 ? `成本 $${input.cost.usd.toFixed(4)}（${input.cost.tokens} tokens）` : `${input.cost.tokens} tokens`);
-  }
-  footer.push(`会话 ${input.sessionId}`);
-  lines.push("", `_${footer.join(" · ")}_`, "", reviewMarker(input.headSha));
+  lines.push("", `_${sessionFooter(input)}_`, "", reviewMarker(input.headSha));
   return lines.join("\n");
 }
 
@@ -113,28 +107,11 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
     }
 
     // Do not even fetch a checkout when the day's allowance is already gone.
-    const spentTodayUsd = spentToday(db, now());
-    if (spentTodayUsd >= deps.config.limits.dailyUsd) {
-      await publishBudgetNotice(
-        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-        {
-          repo: job.repo,
-          number: prNumber,
-          jobId: job.id,
-          reason: "daily-cap",
-          kind: "review",
-          daily: {
-            usd: spentTodayUsd,
-            limitUsd: deps.config.limits.dailyUsd,
-            tokens: 0,
-            limitTokens: deps.config.limits.dailyTokens,
-            tripped: "usd" as const,
-          },
-        },
-      );
-      phase("budget-notice");
-      return { status: "expired", reason: "daily-cap" };
-    }
+    const capped = await precheckDailyCap(
+      { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+      { db, limits: deps.config.limits, now: now(), repo: job.repo, number: prNumber, jobId: job.id, kind: "review", phase },
+    );
+    if (capped) return { status: "expired", reason: "daily-cap" };
 
     const workspace = await deps.provision({
       repo: job.repo,
@@ -199,29 +176,17 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
             }),
             retryPrompt: REVIEW_RETRY_PROMPT,
             schema: reviewResult,
-            budget: {
-              db,
-              kind: "review",
-              perJobUsd: deps.config.limits.perJobUsd,
-              dailyUsd: deps.config.limits.dailyUsd,
-              perJobTokens: deps.config.limits.perJobTokens,
-              dailyTokens: deps.config.limits.dailyTokens,
-            },
+            budget: budgetLimits(db, "review", deps.config.limits),
           },
         );
         review = run.value;
         sessionId = run.sessionId;
       } catch (error) {
-        if (!(error instanceof ContractSessionError)) throw error;
-        if (
-          await handleBudgetStop(
-            { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-            { error, repo: job.repo, number: prNumber, jobId: job.id, kind: "review" },
-          )
-        ) {
-          phase("budget-notice");
-        }
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: workspace.path };
+        return await handleContractFailure(
+          { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+          error,
+          { repo: job.repo, number: prNumber, jobId: job.id, kind: "review", directory: workspace.path, phase },
+        );
       }
 
       phase("parsed", `${review.comments.length} comments, verdict=${review.verdict}`);

@@ -1,8 +1,11 @@
+import type { Database } from "bun:sqlite";
 import type { GitHubClient } from "../github/client.ts";
 import { commentMarker, createIssueComment, hasCommentMarker, listIssueComments } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
 import type { Logger } from "../log.ts";
+import { spentToday } from "../store/budget.ts";
 import { ContractSessionError } from "./session-run.ts";
+import type { JobOutcome } from "./types.ts";
 
 export interface BudgetNoticeSpend {
   usd: number;
@@ -102,5 +105,78 @@ export async function handleBudgetStop(
     reason,
     ...(reason === "budget" ? { spend } : { daily: spend }),
   });
+  return true;
+}
+
+/**
+ * The shared ending of a session-running path whose session failed the contract: rethrow anything
+ * that is not a contract failure, post the budget notice when this was a spend stop, and map the
+ * failure onto the job outcome exactly once (the five paths used to repeat that by hand).
+ */
+export async function handleContractFailure(
+  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
+  error: unknown,
+  input: {
+    repo: string;
+    number: number;
+    jobId: string;
+    kind: string;
+    directory?: string;
+    branch?: string;
+    phase: (kind: string, detail?: string) => void;
+  },
+): Promise<JobOutcome> {
+  if (!(error instanceof ContractSessionError)) throw error;
+  const noticed = await handleBudgetStop(deps, {
+    error,
+    repo: input.repo,
+    number: input.number,
+    jobId: input.jobId,
+    kind: input.kind,
+  });
+  if (noticed) input.phase("budget-notice");
+  return {
+    status: error.status,
+    reason: error.reason,
+    sessionId: error.sessionId,
+    ...(input.directory === undefined ? {} : { directory: input.directory }),
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+  };
+}
+
+/**
+ * Refuse to start work when the day's allowance is already gone — before provisioning anything —
+ * and say so where the human looks, so a repository is not left wondering why nothing runs.
+ */
+export async function precheckDailyCap(
+  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
+  input: {
+    db: Database;
+    limits: { dailyUsd: number; dailyTokens: number };
+    now: number;
+    repo: string;
+    number: number;
+    jobId: string;
+    kind: string;
+    phase: (kind: string, detail?: string) => void;
+  },
+): Promise<boolean> {
+  const spent = spentToday(input.db, input.now);
+  if (spent < input.limits.dailyUsd) return false;
+  await publishBudgetNotice(deps, {
+    repo: input.repo,
+    number: input.number,
+    jobId: input.jobId,
+    kind: input.kind,
+    reason: "daily-cap",
+    daily: {
+      usd: spent,
+      limitUsd: input.limits.dailyUsd,
+      tokens: 0,
+      limitTokens: input.limits.dailyTokens,
+      tripped: "usd",
+    },
+  });
+  input.phase("budget-notice");
   return true;
 }

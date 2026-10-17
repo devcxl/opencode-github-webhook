@@ -15,10 +15,10 @@ import { workResult, type WorkResult } from "../output/schema.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../business-keys.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
-import { spentToday } from "../store/budget.ts";
 import { appendJobEvent } from "../store/db.ts";
-import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
-import { ContractSessionError, runContractSession } from "./session-run.ts";
+import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
+import { budgetLimits, runContractSession } from "./session-run.ts";
+import { sessionFooter } from "./session-footer.ts";
 import { classifyIssue } from "./classify.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
@@ -130,53 +130,24 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
           minConfidence: repoConfig.triage.minConfidence,
           // The intent may already be known from triage: do not pay for it twice.
           reuse: true,
-          budget: {
-            db,
-            kind: "ready",
-            perJobUsd: deps.config.limits.perJobUsd,
-            dailyUsd: deps.config.limits.dailyUsd,
-            perJobTokens: deps.config.limits.perJobTokens,
-            dailyTokens: deps.config.limits.dailyTokens,
-          },
+          budget: budgetLimits(db, "ready", deps.config.limits),
         },
       );
     } catch (error) {
-      if (!(error instanceof ContractSessionError)) throw error;
-      if (
-        await handleBudgetStop(
-          { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-          { error, repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready" },
-        )
-      ) {
-        phase("budget-notice");
-      }
-      return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: scratch };
+      return await handleContractFailure(
+        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        error,
+        { repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", directory: scratch, phase },
+      );
     }
     phase("intent", `${classification.intent} (${classification.confidence}, reused=${classification.reused})`);
 
     // Do not even fetch a checkout when the day's allowance is already gone.
-    const spentTodayUsd = spentToday(db, now());
-    if (spentTodayUsd >= deps.config.limits.dailyUsd) {
-      await publishBudgetNotice(
-        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-        {
-          repo: job.repo,
-          number: issueNumber,
-          jobId: job.id,
-          reason: "daily-cap",
-          kind: "ready",
-          daily: {
-            usd: spentTodayUsd,
-            limitUsd: deps.config.limits.dailyUsd,
-            tokens: 0,
-            limitTokens: deps.config.limits.dailyTokens,
-            tripped: "usd" as const,
-          },
-        },
-      );
-      phase("budget-notice");
-      return { status: "expired", reason: "daily-cap", directory: undefined };
-    }
+    const capped = await precheckDailyCap(
+      { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+      { db, limits: deps.config.limits, now: now(), repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", phase },
+    );
+    if (capped) return { status: "expired", reason: "daily-cap", directory: undefined };
 
     const baseRef = repoConfig.baseBranch ?? (await getRepoDefaultBranch(deps.github, job.repo));
 
@@ -239,40 +210,24 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
           }),
           retryPrompt: REPLY_RETRY_PROMPT,
           schema: workResult,
-          budget: {
-            db,
-            kind: "ready",
-            perJobUsd: deps.config.limits.perJobUsd,
-            dailyUsd: deps.config.limits.dailyUsd,
-            perJobTokens: deps.config.limits.perJobTokens,
-            dailyTokens: deps.config.limits.dailyTokens,
-          },
+          budget: budgetLimits(db, "ready", deps.config.limits),
         },
         );
         result = run.value;
         sessionId = run.sessionId;
       } catch (error) {
-        if (!(error instanceof ContractSessionError)) throw error;
-        if (
-          await handleBudgetStop(
-            { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-            { error, repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready" },
-          )
-        ) {
-          phase("budget-notice");
-        }
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: workspace.path };
+        return await handleContractFailure(
+          { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+          error,
+          { repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", directory: workspace.path, phase },
+        );
       }
       phase("answered", `outcome=${result.outcome}`);
 
       const marker = commentMarker(job.id);
       const commentBody = buildReplyComment(result);
       const cost = await deps.runtime.cost(sessionId).catch(() => null);
-      const footer: string[] = [];
-      if (deps.model) footer.push(`模型 ${deps.model.providerID}/${deps.model.id}`);
-      if (cost) footer.push(cost.usd > 0 ? `成本 $${cost.usd.toFixed(4)}（${cost.tokens} tokens）` : `${cost.tokens} tokens`);
-      footer.push(`会话 ${sessionId}`);
-      const body = `${commentBody}\n\n_${footer.join(" · ")}_\n\n${marker}`;
+      const body = `${commentBody}\n\n_${sessionFooter({ model: deps.model, cost, sessionId })}_\n\n${marker}`;
 
       if (deps.config.dryRun) {
         logger.info("dry run: reply not posted", {

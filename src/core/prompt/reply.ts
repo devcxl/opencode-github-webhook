@@ -1,3 +1,4 @@
+import { contractFence, retryPromptFor } from "./contract.ts";
 import { UNTRUSTED_NOTICE, wrapUntrusted } from "./wrap.ts";
 
 export interface ReplyPromptInput {
@@ -46,18 +47,8 @@ export function buildReplyPrompt(input: ReplyPromptInput): string {
     "## Output",
     "Your **final message must contain the fenced json block and nothing else**: do not narrate your exploration, do not summarise in prose, do not add a closing remark.",
     "Answer with exactly one fenced json block, matching this shape:",
-    "```json",
-    WORK_CONTRACT,
-    "```",
+    ...contractFence(WORK_CONTRACT),
   ].join("\n");
 }
 
-export const REPLY_RETRY_PROMPT = (errors: string[]): string =>
-  [
-    "Your previous answer did not contain a JSON block that matches the contract.",
-    `Problems: ${errors.slice(0, 3).join("; ")}`,
-    "Reply with exactly one fenced json block and nothing else.",
-    "```json",
-    WORK_CONTRACT,
-    "```",
-  ].join("\n");
+export const REPLY_RETRY_PROMPT = retryPromptFor(WORK_CONTRACT);

@@ -17,8 +17,8 @@ import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
 import { classifyIssue } from "./classify.ts";
-import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
-import { ContractSessionError } from "./session-run.ts";
+import { handleContractFailure } from "./budget-notice.ts";
+import { budgetLimits } from "./session-run.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 
 export interface TriageJobDeps {
@@ -126,29 +126,15 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
           directory: scratch,
           allowedLabels: configured,
           minConfidence: repoConfig.triage.minConfidence,
-          budget: {
-            db,
-            kind: "triage",
-            perJobUsd: deps.config.limits.perJobUsd,
-            dailyUsd: deps.config.limits.dailyUsd,
-            perJobTokens: deps.config.limits.perJobTokens,
-            dailyTokens: deps.config.limits.dailyTokens,
-          },
+          budget: budgetLimits(db, "triage", deps.config.limits),
         },
       );
     } catch (error) {
-      if (error instanceof ContractSessionError) {
-        if (
-          await handleBudgetStop(
-            { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-            { error, repo: job.repo, number: issueNumber, jobId: job.id, kind: "triage" },
-          )
-        ) {
-          phase("budget-notice");
-        }
-        return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: scratch };
-      }
-      throw error;
+      return await handleContractFailure(
+        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        error,
+        { repo: job.repo, number: issueNumber, jobId: job.id, kind: "triage", directory: scratch, phase },
+      );
     }
 
     const sessionId = classification.sessionId;

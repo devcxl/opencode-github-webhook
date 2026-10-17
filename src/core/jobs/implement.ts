@@ -12,9 +12,9 @@ import type { Job } from "../store/jobs.ts";
 import { commitWorktreeChanges, inspectWorktree } from "../workspace/branch.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
-import { handleBudgetStop } from "./budget-notice.ts";
+import { handleContractFailure } from "./budget-notice.ts";
 import type { Publisher } from "./publish.ts";
-import { ContractSessionError, runContractSession } from "./session-run.ts";
+import { budgetLimits, runContractSession } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
 
 export interface ImplementDeps {
@@ -114,26 +114,17 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
           }),
           retryPrompt: IMPLEMENT_RETRY_PROMPT,
           schema: implementResult,
-          budget: {
-            db,
-            kind: "ready",
-            perJobUsd: deps.config.limits.perJobUsd,
-            dailyUsd: deps.config.limits.dailyUsd,
-            perJobTokens: deps.config.limits.perJobTokens,
-            dailyTokens: deps.config.limits.dailyTokens,
-          },
+          budget: budgetLimits(db, "ready", deps.config.limits),
         },
       );
       result = run.value;
       sessionId = run.sessionId;
     } catch (error) {
-      if (!(error instanceof ContractSessionError)) throw error;
-      const noticed = await handleBudgetStop(
+      return await handleContractFailure(
         { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
-        { error, repo: job.repo, number: issue.number, jobId: job.id, kind: "ready" },
+        error,
+        { repo: job.repo, number: issue.number, jobId: job.id, kind: "ready", directory: workspace.path, branch, phase },
       );
-      if (noticed) phase("budget-notice");
-      return { status: error.status, reason: error.reason, sessionId: error.sessionId, directory: workspace.path, branch };
     }
 
     phase("agent-outcome", result.outcome);

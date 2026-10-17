@@ -27,6 +27,22 @@ export interface BudgetLimits {
   dailyTokens: number;
 }
 
+/** Map the configured ceilings onto the runner's budget shape for one task kind. */
+export function budgetLimits(
+  db: Database,
+  kind: string,
+  limits: { perJobUsd: number; dailyUsd: number; perJobTokens: number; dailyTokens: number },
+): BudgetLimits {
+  return {
+    db,
+    kind,
+    perJobUsd: limits.perJobUsd,
+    dailyUsd: limits.dailyUsd,
+    perJobTokens: limits.perJobTokens,
+    dailyTokens: limits.dailyTokens,
+  };
+}
+
 export interface BudgetSpend {
   usd: number;
   limitUsd: number;
