@@ -65,6 +65,6 @@ export async function commitWorktreeChanges(input: {
     ],
     git,
   );
-  input.logger?.info("committed changes left behind by the agent", { path: input.path, message: input.message });
+  input.logger?.info("工作区：已提交 agent 遗留的改动", { path: input.path, message: input.message });
   return true;
 }

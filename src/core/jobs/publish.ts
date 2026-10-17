@@ -120,7 +120,7 @@ async function postCommentOnce(
   input: { repo: string; number: number; jobId: string; body: string; label: string },
 ): Promise<boolean> {
   if (deps.config.dryRun) {
-    deps.logger.info(`dry run: ${input.label} not posted`, { repo: input.repo, number: input.number });
+    deps.logger.info(`写回：dry run，${input.label} 未发送`, { repo: input.repo, number: input.number });
     return false;
   }
   const marker = commentMarker(input.jobId, input.label);
@@ -150,7 +150,7 @@ export function createPublisher(deps: PublishDeps): Publisher {
         .filter(Boolean)
         .join("\n");
       const posted = await postCommentOnce(deps, { ...input, body, label: "ack" });
-      if (posted) deps.logger.info("posted the acknowledgement comment", { repo: input.repo, issue: input.number });
+      if (posted) deps.logger.info("写回：已发送受理评论", { repo: input.repo, issue: input.number });
       return posted;
     },
 
@@ -162,7 +162,7 @@ export function createPublisher(deps: PublishDeps): Publisher {
         body: buildReplyComment(input.result),
         label: "notice",
       });
-      if (posted) deps.logger.info("posted the outcome notice", { repo: input.repo, issue: input.number, outcome: input.result.outcome });
+      if (posted) deps.logger.info("写回：已发送结果说明评论", { repo: input.repo, issue: input.number, outcome: input.result.outcome });
       return posted;
     },
 
@@ -170,12 +170,12 @@ export function createPublisher(deps: PublishDeps): Publisher {
       // 一条 branch 只开一个 PR：崩溃后重跑不能开出第二个。
       const existing = await findOpenPullRequest(deps.github, { repo: input.repo, head: input.branch });
       if (existing) {
-        deps.logger.info("a pull request from this branch is already open", { repo: input.repo, pr: existing.number });
+        deps.logger.info("写回：该 branch 已有打开的 PR", { repo: input.repo, pr: existing.number });
         return { outcome: "pr-exists", prUrl: existing.htmlUrl };
       }
 
       if (deps.config.dryRun) {
-        deps.logger.info("dry run: branch not pushed and no pull request opened", {
+        deps.logger.info("写回：dry run，未推送 branch、未开 PR", {
           repo: input.repo,
           branch: input.branch,
         });
@@ -194,7 +194,7 @@ export function createPublisher(deps: PublishDeps): Publisher {
           body,
         }),
       );
-      deps.logger.info("opened a draft pull request", { repo: input.repo, pr: pr.number, branch: input.branch });
+      deps.logger.info("写回：已开草稿 PR", { repo: input.repo, pr: pr.number, branch: input.branch });
       return { outcome: "published", prNumber: pr.number, prUrl: pr.htmlUrl };
     },
   };

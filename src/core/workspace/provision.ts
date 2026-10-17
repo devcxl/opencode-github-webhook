@@ -114,7 +114,7 @@ async function ensureSourceRepo(input: {
     () => false,
   );
   if (!exists) {
-    git.logger.info("cloning repository cache", { repo: input.repo, sourceRepo });
+    git.logger.info("工作区：正在克隆仓库缓存", { repo: input.repo, sourceRepo });
     await runGitOrThrow(["clone", "--bare", "--filter=blob:none", input.remoteUrl, sourceRepo], {
       ...git,
       cwd: dirname(sourceRepo),
@@ -181,7 +181,7 @@ export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Pro
   });
 
   const baseSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...git, cwd: workspacePath })).stdout.trim();
-  logger.info("base workspace ready", { repo, baseRef, path: workspacePath, branch: request.createBranch ?? null });
+  logger.info("工作区：base 工作区就绪", { repo, baseRef, path: workspacePath, branch: request.createBranch ?? null });
 
   return { path: workspacePath, sourceRepo, baseSha, branch: request.createBranch ?? null };
 }
@@ -231,7 +231,7 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
   await writeFile(diffPath, diffBody, "utf8");
   await writeFile(changedFilesPath, nameStatus, "utf8");
 
-  logger.info("workspace ready", { repo, prNumber, path: workspacePath, diffLines: kept.length, truncated });
+  logger.info("工作区：工作区就绪", { repo, prNumber, path: workspacePath, diffLines: kept.length, truncated });
 
   return {
     path: workspacePath,
@@ -261,7 +261,7 @@ export async function removeWorkspace(
       timeoutMs,
     });
   } catch (error) {
-    logger.warn("worktree removal failed; falling back to a plain delete", {
+    logger.warn("工作区：worktree 移除失败，改为直接删除", {
       path: workspace.path,
       error: (error as Error).message,
     });

@@ -175,7 +175,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     };
 
     if (deps.config.dryRun) {
-      logger.info("dry run: implementation not published", summary);
+      logger.info("作业：dry run，实现结果未发布", summary);
       phase("dry-run-publish", `${branch}: ${state.commits.length} commits, tests exit ${tests?.exitCode ?? "n/a"}`);
       return { status: "skipped", reason: "dry-run", sessionId, directory: workspace.path, branch };
     }
@@ -183,7 +183,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     if (tests && tests.exitCode !== 0) {
       // 测试命令不通过是一个真实结果，不是可交付物：按失败关闭，并记下 branch 供人工查看。
       // 是否发布由 #16 决定。
-      logger.warn("the configured test command did not pass", { ...summary, output: tests.outputTail.slice(-500) });
+      logger.warn("作业：配置的测试命令未通过", { ...summary, output: tests.outputTail.slice(-500) });
       return {
         status: "failed",
         reason: tests.timedOut ? "tests-timeout" : "tests-failed",
@@ -210,7 +210,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
       ...(deps.model ? { model: deps.model } : {}),
       cost,
     });
-    logger.info("implementation finished", { ...summary, publish: published.outcome });
+    logger.info("作业：实现流程结束", { ...summary, publish: published.outcome });
     phase("published", `${published.outcome}${"prUrl" in published && published.prUrl ? ` ${published.prUrl}` : ""}`);
     return {
       status: "succeeded",
@@ -221,7 +221,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     };
   } finally {
     await deps.removeWorkspace(workspace, logger).catch((error: unknown) => {
-      logger.warn("workspace cleanup failed", { path: workspace.path, error });
+      logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
     });
   }
 }

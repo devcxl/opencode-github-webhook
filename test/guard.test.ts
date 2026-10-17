@@ -113,7 +113,7 @@ describe("guard: agent hardening", () => {
   test("an agent missing from the config is a loud error, never a silent skip", async () => {
     const { guard, logged } = await makeGuard({ agents: ["gh-review", "gh-triage"] });
 
-    expect(logged("error", "cannot harden an agent")).toBe(true);
+    expect(logged("error", "无法加固")).toBe(true);
     expect(guard.stats().missingAgents).toEqual(["gh-implement"]);
     expect(guard.stats().hardened).toEqual(["gh-review", "gh-triage"]);
   });
@@ -131,7 +131,7 @@ describe("guard: tool pruning before the model request", () => {
     await context(event);
 
     // 第一次请求会被完整度量：host 提供了什么，policy 又放行什么。
-    expect(logged("info", "measured the tool set")).toBe(true);
+    expect(logged("info", "已记录该 agent 的工具集")).toBe(true);
     expect(Object.keys(event.tools).sort()).toEqual(["glob", "grep", "read"]);
     expect(guard.stats().kept["gh-review"]).toEqual(["glob", "grep", "read"]);
     expect(guard.stats().pruned["gh-review"]).toEqual(["shell", "webfetch", "execute", "task"]);
@@ -139,7 +139,7 @@ describe("guard: tool pruning before the model request", () => {
     // 之后的请求改用 warn 行再说一遍（info 行只出现一次）。
     const second: GuardSessionContext = { agent: "gh-review", system: [], tools: { read: {}, shell: {} } };
     await context(second);
-    expect(logged("warn", "pruned tools")).toBe(true);
+    expect(logged("warn", "已裁剪工具")).toBe(true);
   });
 
   test("a partial event must never break the session it is protecting", async () => {
@@ -150,7 +150,7 @@ describe("guard: tool pruning before the model request", () => {
 
     expect(() => context(partial)).not.toThrow();
     expect(guard.stats().kept["gh-review"]).toEqual([]);
-    expect(logged("error", "context hook failed")).toBe(false);
+    expect(logged("error", "context hook 失败")).toBe(false);
 
     const missingSystem = { agent: "gh-triage", tools: { read: {}, webfetch: {} } } as unknown as GuardSessionContext;
     expect(() => context(missingSystem)).not.toThrow();
@@ -208,7 +208,7 @@ describe("guard: the call gate", () => {
     expect(() => tool(call("gh-review", "read", { filePath: ".env" }))).toThrow(/secret-path/);
     expect(guard.stats().blocked).toBe(1);
     expect(guard.stats().blockedReasons["secret-path"]).toBe(1);
-    expect(logged("warn", "blocked a tool call")).toBe(true);
+    expect(logged("warn", "已拦截一次工具调用")).toBe(true);
   });
 
   test("lets an ordinary call through, and never judges the user's own agents", async () => {
@@ -236,7 +236,7 @@ describe("guard: permissions in an unattended session", () => {
 
     expect(event.effect).toBe("deny");
     expect(event.message).toContain("credential");
-    expect(logged("warn", "credential material")).toBe(true);
+    expect(logged("warn", "读取凭据")).toBe(true);
   });
 
   test("turns an ask into a denial so nothing ever waits for an answer", async () => {

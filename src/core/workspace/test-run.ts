@@ -62,7 +62,7 @@ export async function runTestCommand(input: {
 }): Promise<TestRunResult> {
   const started = Date.now();
   const timeoutMs = input.timeoutMs ?? 10 * 60 * 1000;
-  input.logger?.info("running the configured test command", { command: input.command, cwd: input.cwd });
+  input.logger?.info("工作区：正在运行配置的测试命令", { command: input.command, cwd: input.cwd });
 
   const child = Bun.spawn(["bash", "-lc", input.command], {
     cwd: input.cwd,

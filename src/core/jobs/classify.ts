@@ -112,7 +112,7 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
       ...(input.maxAgeMs === undefined ? {} : { maxAgeMs: input.maxAgeMs }),
     });
     if (stored) {
-      deps.logger.info("reusing the stored classification", {
+      deps.logger.info("作业：复用已存的分类结果", {
         repo: facts.repo,
         issue: facts.number,
         intent: stored.intent,

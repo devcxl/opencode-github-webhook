@@ -96,7 +96,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       return { status: "skipped", reason: `diff-too-large:${changedLines}` };
     }
     if (pr.headSha !== job.headSha) {
-      logger.info("reviewing the current head, which moved since the webhook was sent", {
+      logger.info("作业：head 在 webhook 发出后已变动，改为评审当前 head", {
         jobHeadSha: job.headSha,
         currentHeadSha: pr.headSha,
       });
@@ -202,7 +202,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       const body = buildReviewBody({ review, dropped, model: deps.model, cost, sessionId, headSha: pr.headSha });
 
       if (deps.config.dryRun) {
-        logger.info("dry run: review not published", {
+        logger.info("作业：dry run，评审未发布", {
           repo: job.repo,
           prNumber,
           inline: located.length,
@@ -234,7 +234,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       return { status: "succeeded", reason: "published", sessionId, directory: workspace.path };
     } finally {
       await deps.remove(workspace, logger).catch((error: unknown) => {
-        logger.warn("workspace cleanup failed", { path: workspace.path, error });
+        logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
       });
     }
   };

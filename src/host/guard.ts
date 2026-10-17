@@ -149,7 +149,7 @@ export function createGuard(options: {
         if (!agent) {
           if (!stats.missingAgents.includes(agentId)) {
             stats.missingAgents.push(agentId);
-            logger.error("guard cannot harden an agent that is not in the opencode config", {
+            logger.error("护栏：opencode 配置里没有这个 agent，无法加固", {
               agent: agentId,
               role,
               // 插件不能定义 agent，只能改配置里声明的那些，所以唯一诚实的失败方式就是说清缺了什么。
@@ -190,7 +190,7 @@ export function createGuard(options: {
         // 漂移必须在某处可见。
         if (!loggedSets.has(event.agent)) {
           loggedSets.add(event.agent);
-          logger.info("guard measured the tool set of this agent", {
+          logger.info("护栏：已记录该 agent 的工具集", {
             agent: event.agent,
             role: policy.role,
             offered: present,
@@ -198,7 +198,7 @@ export function createGuard(options: {
             kept,
           });
         } else if (removed.length > 0) {
-          logger.warn("guard pruned tools before the model request", {
+          logger.warn("护栏：模型请求前已裁剪工具", {
             agent: event.agent,
             role: policy.role,
             removed,
@@ -211,7 +211,7 @@ export function createGuard(options: {
         }
       } catch (error) {
         // 抛错的 guard hook 会弄坏它本该保护的那个 session。
-        logger.error("guard context hook failed", {
+        logger.error("护栏：context hook 失败", {
           agent: event.agent,
           eventKeys: Object.keys(event as object),
           error,
@@ -233,7 +233,7 @@ export function createGuard(options: {
       });
       if (decision.action === "allow") return;
       counts(decision.reason);
-      logger.warn("guard blocked a tool call", {
+      logger.warn("护栏：已拦截一次工具调用", {
         agent: event.agent,
         role: policy.role,
         tool: event.tool,
@@ -252,7 +252,7 @@ export function createGuard(options: {
         event.effect = "deny";
         event.message = "credential material is never readable by a bot session";
         counts("secret-resource");
-        logger.warn("guard denied a permission request for credential material", {
+        logger.warn("护栏：拒绝了一次读取凭据的权限请求", {
           sessionID: event.sessionID,
           action: event.action,
           resource: secret,
@@ -263,7 +263,7 @@ export function createGuard(options: {
         event.effect = "deny";
         event.message = "unattended session: permission requests are refused automatically";
         stats.rejectedAsks += 1;
-        logger.warn("guard refused an ask in an unattended session", {
+        logger.warn("护栏：无人值守 session 里的 ask 已拒绝", {
           sessionID: event.sessionID,
           action: event.action,
           resources: event.resources,
@@ -280,7 +280,7 @@ export function createGuard(options: {
       registrations.push((await registerContextHook()) as { dispose?: () => Promise<void> | void });
       registrations.push((await registerToolHook()) as { dispose?: () => Promise<void> | void });
       registrations.push((await registerPermissionHook()) as { dispose?: () => Promise<void> | void });
-      logger.info("guard registered", { agents, allowedWriteRoots: options.allowedWriteRoots });
+      logger.info("护栏：已注册", { agents, allowedWriteRoots: options.allowedWriteRoots });
     },
 
     async dispose() {
@@ -288,7 +288,7 @@ export function createGuard(options: {
         try {
           await registration.dispose?.();
         } catch (error) {
-          logger.warn("failed to dispose a guard hook", { error });
+          logger.warn("护栏：释放 hook 失败", { error });
         }
       }
     },
@@ -307,7 +307,7 @@ export function createGuard(options: {
       if (!data?.sessionID || !data.id) return;
       if (!options.ownsSession(data.sessionID)) return; // 用户自己的 session 保留它们的询问
       stats.rejectedAsks += 1;
-      logger.warn("guard rejected a permission request in an unattended session", {
+      logger.warn("护栏：无人值守 session 的权限请求已拒绝", {
         sessionID: data.sessionID,
         action: data.action,
         resources: data.resources,
@@ -319,7 +319,7 @@ export function createGuard(options: {
           decision: "reject",
           message: "unattended session: requests are refused (opencode-github-webhook guard)",
         })
-        .catch((error) => logger.warn("failed to reject a permission request", { sessionID: data.sessionID, error }));
+        .catch((error) => logger.warn("护栏：拒绝权限请求失败", { sessionID: data.sessionID, error }));
     },
   };
 }

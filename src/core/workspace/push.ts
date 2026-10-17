@@ -51,7 +51,7 @@ export async function pushBranch(input: PushBranchInput): Promise<PushBranchResu
     );
   }
 
-  input.logger.info(alreadyThere ? "branch updated on the remote" : "branch pushed", {
+  input.logger.info(alreadyThere ? "工作区：branch 已更新到远端" : "工作区：branch 已推送", {
     repo: input.repo,
     branch: input.branch,
   });
