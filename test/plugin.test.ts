@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { defaultLogPath } from "../src/core/state.ts";
 import { guardLocations, resetGuardRegistry } from "../src/host/guard-registry.ts";
 import plugin from "../src/host/plugin.ts";
 import { processState, resetProcessState } from "../src/host/process-state.ts";
@@ -34,9 +35,12 @@ function writeConfig(dir: string, overrides: Record<string, unknown> = {}): stri
   return configPath;
 }
 
-/** 默认日志路径由 XDG_STATE_HOME 决定；测试统一指到临时目录，避免碰真实状态目录。 */
-function defaultLogFile(): string {
-  return join(process.env.XDG_STATE_HOME ?? "", "opencode-github-webhook", "ghw.log");
+/** 读日志文件为 JSON 行；sink 每次整行追加，不会留下半行。 */
+function readLogLines(path: string): Array<{ ts?: string; level?: string; msg?: string }> {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line) as { ts?: string; level?: string; msg?: string });
 }
 
 function fakeCtx(directory: string, configPath: string) {
@@ -129,18 +133,22 @@ describe("plugin assembly", () => {
     const configPath = writeConfig(dir, { logLevel: "info" });
     const dispose = await setup(fakeCtx(join(dir, "loc"), configPath).ctx);
 
-    const logFile = defaultLogFile();
+    const logFile = defaultLogPath();
     expect(existsSync(logFile)).toBe(true);
-    const started = readFileSync(logFile, "utf8");
-    expect(started.trim().split("\n").length).toBeGreaterThan(0);
-    expect(started).toContain("github-webhook ready");
-    // 文件里是脱敏后的最终 JSON 行，与 stdout 同源。
-    const firstLine = JSON.parse(started.trim().split("\n")[0] ?? "{}") as { ts?: string; level?: string };
-    expect(firstLine.level).toBe("info");
-    expect(typeof firstLine.ts).toBe("string");
+    const started = readLogLines(logFile);
+    expect(started.length).toBeGreaterThan(0);
+    // 不绑定完整文案（#44 会把消息改成中文）：两版都保留产品词 github-webhook，断言它 + JSON 结构即可。
+    const [first] = started;
+    expect(typeof first?.ts).toBe("string");
+    expect(first?.level).toBe("info");
+    expect(started.some((line) => line.msg?.includes("github-webhook"))).toBe(true);
 
     await dispose();
-    expect(readFileSync(logFile, "utf8")).toContain("github-webhook stopped");
+    // stopped 用 dispose 前后差集，避免依赖具体措辞。
+    const stopped = readLogLines(logFile).slice(started.length);
+    expect(stopped.some((line) => line.msg?.includes("github-webhook"))).toBe(true);
+    // 装配销毁时 sink 收口：processState 上不再持有引用。
+    expect(processState().logSink).toBeUndefined();
   });
 
   test("logFile off disables the file and keeps stdout only", async () => {
@@ -148,6 +156,6 @@ describe("plugin assembly", () => {
     const configPath = writeConfig(dir, { logLevel: "info", logFile: "off" });
     const dispose = await setup(fakeCtx(join(dir, "loc"), configPath).ctx);
     await dispose();
-    expect(existsSync(defaultLogFile())).toBe(false);
+    expect(existsSync(defaultLogPath())).toBe(false);
   });
 });

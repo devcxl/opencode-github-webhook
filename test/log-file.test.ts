@@ -54,7 +54,7 @@ describe("log file sink", () => {
     expect(readFileSync(path, "utf8")).toBe("line-5555\n");
   });
 
-  test("a failure degrades to stdout silently: no throw and one notice", () => {
+  test("a failure degrades to stdout: no throw and exactly one notice", () => {
     const dir = tempDir("ghw-log-");
     // 父路径是普通文件，目录创建与打开都会失败。
     const blocked = join(dir, "blocked");
@@ -72,7 +72,7 @@ describe("log file sink", () => {
     sink.close();
   });
 
-  test("close is idempotent and stops further writes", () => {
+  test("close is idempotent and later writes are a no-op", () => {
     const path = join(tempDir("ghw-log-"), "ghw.log");
     const sink = createLogFileSink({ path });
     sink.write("before");
@@ -80,6 +80,7 @@ describe("log file sink", () => {
     expect(() => sink.close()).not.toThrow();
     expect(() => sink.write("after")).not.toThrow();
     expect(readFileSync(path, "utf8")).toBe("before\n");
+    expect(statSync(path).size).toBe("before\n".length);
   });
 
   test("resolves the default, custom and off paths", () => {
