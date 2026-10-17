@@ -204,6 +204,13 @@ export function createGuard(options: {
             removed,
             kept,
           });
+        } else {
+          logger.debug("护栏：本次请求无需裁剪", {
+            agent: event.agent,
+            role: policy.role,
+            offered: present.length,
+            kept: kept.length,
+          });
         }
         const system = event.system;
         if (Array.isArray(system) && !system.some((part) => part.text?.includes(NOTICE_MARKER))) {
@@ -231,8 +238,25 @@ export function createGuard(options: {
         allowedWriteRoots: options.allowedWriteRoots,
         ...(options.homeDir ? { homeDir: options.homeDir } : {}),
       });
-      if (decision.action === "allow") return;
+      if (decision.action === "allow") {
+        logger.debug("护栏：工具调用放行", {
+          agent: event.agent,
+          role: policy.role,
+          tool: event.tool,
+          sessionID: event.sessionID,
+        });
+        return;
+      }
       counts(decision.reason);
+      logger.debug("护栏：拦截判定明细", {
+        agent: event.agent,
+        role: policy.role,
+        tool: event.tool,
+        sessionID: event.sessionID,
+        reason: decision.reason,
+        inputKeys:
+          event.input && typeof event.input === "object" ? Object.keys(event.input as Record<string, unknown>) : [],
+      });
       logger.warn("护栏：已拦截一次工具调用", {
         agent: event.agent,
         role: policy.role,
@@ -268,7 +292,14 @@ export function createGuard(options: {
           action: event.action,
           resources: event.resources,
         });
+        return;
       }
+      logger.debug("护栏：权限请求未触发兜底", {
+        sessionID: event.sessionID,
+        action: event.action,
+        effect: event.effect,
+        resourceCount: event.resources.length,
+      });
     });
   }
 

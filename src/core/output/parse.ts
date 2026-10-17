@@ -1,7 +1,9 @@
 import type { z } from "zod";
+import type { Logger } from "../log.ts";
 
 /**
- * 输出契约的解析：围栏块 / 裸对象扫描 + schema 校验。纯函数、无 I/O（design §5.3）。
+ * 输出契约的解析：围栏块 / 裸对象扫描 + schema 校验。默认纯函数、无 I/O（design §5.3）；
+ * 调用方可选注入 logger，把 fail-closed 的失败明细记到 debug。
  * 解析失败即 fail closed——调用方只会追加一次纠偏 prompt，绝不带着半个答案去写 GitHub。
  */
 
@@ -78,7 +80,7 @@ function stripTrailingCommas(value: string): string {
 /**
  * 取最后一个通过 schema 的候选。agent 有时会先举个例，所以从后往前找，而不是信第一个候选（design §5.3）。
  */
-export function parseContract<T>(text: string, schema: z.ZodType<T>): ParseResult<T> {
+export function parseContract<T>(text: string, schema: z.ZodType<T>, logger?: Logger): ParseResult<T> {
   const fenced = extractFencedBlocks(text);
   // 优先围栏块（更规范，通常也是唯一内容）；没有才去找裸对象。
   const candidates = fenced.length > 0 ? fenced : extractJsonObjects(text);
@@ -104,5 +106,11 @@ export function parseContract<T>(text: string, schema: z.ZodType<T>): ParseResul
   }
 
   if (candidates.length === 0) errors.push("no fenced json block and no JSON object found");
+  logger?.debug("输出：契约解析失败，按 fail-closed 处理", {
+    mode: fenced.length > 0 ? "fenced" : "bare",
+    blocks: candidates.length,
+    textChars: text.length,
+    errors: errors.slice(0, 5),
+  });
   return { ok: false, errors, blocks: candidates.length };
 }

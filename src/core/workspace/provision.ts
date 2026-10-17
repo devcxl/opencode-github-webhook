@@ -105,6 +105,7 @@ async function ensureSourceRepo(input: {
   const { localPath, sourceRepo, git } = input;
   if (localPath) {
     await runGitOrThrow(["rev-parse", "--git-dir"], { ...git, cwd: sourceRepo });
+    git.logger.debug("工作区：使用本地 clone 作为源仓库", { repo: input.repo, sourceRepo });
     return;
   }
 
@@ -119,6 +120,9 @@ async function ensureSourceRepo(input: {
       ...git,
       cwd: dirname(sourceRepo),
     });
+    git.logger.debug("工作区：仓库缓存克隆完成", { repo: input.repo, sourceRepo });
+  } else {
+    git.logger.debug("工作区：复用仓库缓存", { repo: input.repo, sourceRepo });
   }
 }
 
@@ -127,6 +131,11 @@ async function ensureSourceRepo(input: {
  * 则让 fork 分支和同仓库分支走同一条路。
  */
 async function fetchRefs(input: { sourceRepo: string; remoteUrl: string; refspecs: string[]; git: GitBase }): Promise<void> {
+  input.git.logger.debug("工作区：正在 fetch refs", {
+    sourceRepo: input.sourceRepo,
+    remoteUrl: input.remoteUrl,
+    refspecs: input.refspecs,
+  });
   await runGitOrThrow(["fetch", "--no-tags", "--prune", input.remoteUrl, ...input.refspecs], {
     ...input.git,
     cwd: input.sourceRepo,
@@ -149,7 +158,14 @@ async function addWorktree(input: {
   const args = input.createBranch
     ? ["worktree", "add", "-B", input.createBranch, input.workspacePath, input.revision]
     : ["worktree", "add", "--detach", input.workspacePath, input.revision];
+  input.git.logger.debug("工作区：正在创建 worktree", {
+    sourceRepo: input.sourceRepo,
+    path: input.workspacePath,
+    revision: input.revision,
+    branch: input.createBranch ?? null,
+  });
   await runGitOrThrow(args, { ...input.git, cwd: input.sourceRepo });
+  input.git.logger.debug("工作区：worktree 已创建", { path: input.workspacePath });
 }
 
 /**
@@ -181,6 +197,7 @@ export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Pro
   });
 
   const baseSha = (await runGitOrThrow(["rev-parse", "HEAD"], { ...git, cwd: workspacePath })).stdout.trim();
+  logger.debug("工作区：base tip 已解析", { repo, baseRef, baseSha, branch: request.createBranch ?? null });
   logger.info("工作区：base 工作区就绪", { repo, baseRef, path: workspacePath, branch: request.createBranch ?? null });
 
   return { path: workspacePath, sourceRepo, baseSha, branch: request.createBranch ?? null };
@@ -211,6 +228,7 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
   const baseSha = (
     await runGitOrThrow(["merge-base", `refs/ghw/base/${baseRef}`, "HEAD"], { ...git, cwd: workspacePath })
   ).stdout.trim();
+  logger.debug("工作区：PR head 与 merge-base 已解析", { repo, prNumber, headSha, baseSha });
 
   const diff = (await runGitOrThrow(["diff", "--no-color", baseSha, headSha], { ...git, cwd: workspacePath }))
     .stdout;
@@ -224,12 +242,23 @@ export async function provisionWorkspace(request: WorkspaceRequest): Promise<Wor
   const diffBody = truncated
     ? `${kept.join("\n")}\n\n[... diff truncated at ${request.maxDiffLines} lines; read individual files for the rest ...]\n`
     : diff;
+  logger.debug("工作区：diff 已计算", {
+    repo,
+    prNumber,
+    baseSha,
+    headSha,
+    diffLines: lines.length,
+    keptLines: kept.length,
+    truncated,
+    changedFiles: nameStatus.split("\n").filter(Boolean).length,
+  });
 
   const diffPath = join(workspacePath, ".ghw", "pr.diff");
   const changedFilesPath = join(workspacePath, ".ghw", "changed-files.txt");
   await mkdir(dirname(diffPath), { recursive: true });
   await writeFile(diffPath, diffBody, "utf8");
   await writeFile(changedFilesPath, nameStatus, "utf8");
+  logger.debug("工作区：diff 与文件清单已落盘", { repo, prNumber, diffPath, changedFilesPath });
 
   logger.info("工作区：就绪", { repo, prNumber, path: workspacePath, diffLines: kept.length, truncated });
 
@@ -260,6 +289,7 @@ export async function removeWorkspace(
       logger,
       timeoutMs,
     });
+    logger.debug("工作区：worktree 已移除", { path: workspace.path, sourceRepo: workspace.sourceRepo });
   } catch (error) {
     logger.warn("工作区：worktree 移除失败，改为直接删除", {
       path: workspace.path,
@@ -267,5 +297,6 @@ export async function removeWorkspace(
     });
     await rm(workspace.path, { recursive: true, force: true });
     await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, logger, timeoutMs }).catch(() => undefined);
+    logger.debug("工作区：worktree 目录已直接删除并 prune", { path: workspace.path });
   }
 }
