@@ -148,16 +148,16 @@ export async function registerControlPlane(options: {
       },
       retry: async (input: { jobId: string }) => {
         const job = requeueJob(db, input.jobId);
-        if (!job) logger.warn("retry requested for a job that cannot be requeued", { jobId: input.jobId });
+        if (!job) logger.warn("控制面：请求重试的 job 不可重新排队", { jobId: input.jobId });
         return { jobId: input.jobId, status: job?.status ?? null };
       },
     }) as { dispose: () => Promise<void> };
 
-    logger.info("control plane registered", { rpcId: controlDefinition.id });
+    logger.info("控制面：已注册", { rpcId: controlDefinition.id });
     return { dispose: () => registration.dispose() };
   } catch (error) {
     // receiver 与 worker 才是关键路径，控制面注册失败不该影响它们。
-    logger.error("control plane registration failed; continuing without it", { error });
+    logger.error("控制面：注册失败，继续运行但无控制面", { error });
     return null;
   }
 }

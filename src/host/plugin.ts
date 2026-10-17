@@ -96,7 +96,7 @@ export default Plugin.define({
       secret = resolveSecret(config);
       token = resolveToken(config);
     } catch (error) {
-      if (error instanceof ConfigError) logger.error("plugin cannot start", { error: error.message, configPath });
+      if (error instanceof ConfigError) logger.error("插件：无法启动", { error: error.message, configPath });
       throw error;
     }
 
@@ -118,11 +118,11 @@ export default Plugin.define({
       const guard = makeGuard(running.runtime);
       await guard.register();
       registerGuard(directory, guard);
-      logger.info("guard registered for an additional location", { directory, owner: running.owner });
+      logger.info("护栏：已为额外 location 注册", { directory, owner: running.owner });
       return async () => {
         await guard.dispose();
         unregisterGuard(directory);
-        logger.info("guard released for this location", { directory });
+        logger.info("护栏：已释放该 location", { directory });
       };
     }
 
@@ -144,7 +144,7 @@ export default Plugin.define({
           (guardFor(payload.location?.directory) ?? guard)?.handlePermissionAsked(event);
         }
       } catch (error) {
-        if (!events.signal.aborted) logger.warn("event subscription ended", { error });
+        if (!events.signal.aborted) logger.warn("插件：事件订阅已结束", { error });
       }
     })();
 
@@ -274,7 +274,7 @@ export default Plugin.define({
       channel,
     });
 
-    logger.info("github-webhook ready", {
+    logger.info("插件：github-webhook 就绪", {
       directory,
       configPath,
       dbPath,
@@ -298,7 +298,7 @@ export default Plugin.define({
       await loop.stop();
       receiver.stop();
       db.close();
-      logger.info("github-webhook stopped", { directory });
+      logger.info("插件：github-webhook 已停止", { directory });
       // 最后一步收口文件句柄；只有搭起 daemon 的 location 持有 sink。
       if (processState().logSink === sink) {
         sink?.close();

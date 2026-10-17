@@ -206,9 +206,9 @@ describe("receiver (http ingress switch)", () => {
 
     expect(receiver.listening).toBe(false);
     expect(receiver.port).toBeNull();
-    expect(lines.some((line) => line.msg.includes("http ingress disabled"))).toBe(true);
-    expect(lines.some((line) => line.msg.includes("listener bound"))).toBe(false);
-    expect(lines.some((line) => line.msg.includes("listener bind failed"))).toBe(false);
+    expect(lines.some((line) => line.msg.includes("HTTP 入口已按配置关闭"))).toBe(true);
+    expect(lines.some((line) => line.msg.includes("监听已绑定"))).toBe(false);
+    expect(lines.some((line) => line.msg.includes("绑定失败"))).toBe(false);
     receiver.stop();
     db.close();
   });

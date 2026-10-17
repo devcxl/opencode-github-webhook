@@ -46,7 +46,7 @@ export function createWorkerLoop(options: {
   const processJob = async (job: Job): Promise<JobOutcome> => {
     const handler = handlers[job.kind];
     if (!handler) {
-      logger.warn("no handler for job kind; job skipped", { jobId: job.id, kind: job.kind });
+      logger.warn("worker：没有该 kind 的 job handler，跳过", { jobId: job.id, kind: job.kind });
       return { status: "skipped", reason: `no-handler:${job.kind}` };
     }
     return handler(job, { db, config, logger, signal: abort.signal });
@@ -57,7 +57,7 @@ export function createWorkerLoop(options: {
     if (!job) return false;
 
     const jobLogger = logger.child({ jobId: job.id, kind: job.kind, repo: job.repo });
-    jobLogger.info("job claimed", { targetNumber: job.targetNumber, attempts: job.attempts });
+    jobLogger.info("作业：已领取", { targetNumber: job.targetNumber, attempts: job.attempts });
     appendJobEvent(db, job.id, "claimed", `attempt ${job.attempts}`, now());
 
     try {
@@ -69,7 +69,7 @@ export function createWorkerLoop(options: {
       if (retryable && job.attempts < config.limits.maxAttempts) {
         rescheduleJob(db, job.id, `retry after ${outcome.reason ?? "timeout"} (attempt ${job.attempts})`);
         appendJobEvent(db, job.id, "requeued", outcome.reason ?? "timeout", now());
-        jobLogger.warn("job requeued after a timeout", { attempts: job.attempts, reason: outcome.reason });
+        jobLogger.warn("作业：超时后重新排队", { attempts: job.attempts, reason: outcome.reason });
         return true;
       }
 
@@ -87,12 +87,12 @@ export function createWorkerLoop(options: {
         now(),
       );
       appendJobEvent(db, job.id, outcome.status, outcome.reason ?? outcome.error, now());
-      jobLogger.info("job finished", { status: outcome.status, reason: outcome.reason });
+      jobLogger.info("作业：已结束", { status: outcome.status, reason: outcome.reason });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       finishJob(db, { id: job.id, status: "failed", error: message }, now());
       appendJobEvent(db, job.id, "failed", message, now());
-      jobLogger.error("job failed", { error });
+      jobLogger.error("作业：失败", { error });
     }
     return true;
   };
@@ -107,7 +107,7 @@ export function createWorkerLoop(options: {
       try {
         processed = await runCycle();
       } catch (error) {
-        logger.error("worker cycle failed", { error });
+        logger.error("worker：循环失败", { error });
       }
       if (!processed) await sleep(IDLE_DELAY_MS);
     }
@@ -122,7 +122,7 @@ export function createWorkerLoop(options: {
       running = true;
       const recovery = recoverStaleRunning(db, { now: now() });
       if (recovery.requeued > 0 || recovery.failed > 0) {
-        logger.info("recovered stale jobs from a previous run", { ...recovery });
+        logger.info("worker：已回收上次运行遗留的陈旧 job", { ...recovery });
       }
       for (let index = 0; index < config.limits.concurrency; index += 1) {
         void pump();
