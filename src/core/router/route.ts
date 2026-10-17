@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { issueBodyHash, readyKey, reviewKey, triageKey } from "../business-keys.ts";
 import type { Config } from "../config.ts";
 import { KIND_PRIORITY } from "../store/jobs.ts";
 
@@ -71,11 +71,6 @@ interface IssueFacts {
   bodyHash: string;
 }
 
-/** Identifies "the same issue content", so an edit produces a new job while a replay does not. */
-export function issueBodyHash(title: string, body: string): string {
-  return createHash("sha256").update(`${title}\n\n${body}`, "utf8").digest("hex").slice(0, 16);
-}
-
 function readIssueFacts(payload: Record<string, unknown>): IssueFacts | null {
   const issue = payload.issue as Record<string, any> | undefined;
   if (!issue || typeof issue.number !== "number") return null;
@@ -112,7 +107,7 @@ function routeReview(payload: Record<string, unknown>, action: string, repo: str
     targetNumber: facts.number,
     headSha: facts.headSha,
     // Layer 2 of the idempotency model: one review per (repo, PR, head sha) — design §9.2.
-    dedupeKey: `review:${repo}#${facts.number}@${facts.headSha}`,
+    dedupeKey: reviewKey(repo, facts.number, facts.headSha),
     priority: KIND_PRIORITY.review ?? 20,
     reason: action,
   };
@@ -147,7 +142,7 @@ function routeReady(payload: Record<string, unknown>, action: string, repo: stri
     headSha: null,
     // A new hash means the issue changed, i.e. the earlier authorisation no longer describes this
     // text and re-labelling should produce a fresh piece of work.
-    dedupeKey: `ready:${repo}#${issue.number}@${issueBodyHash(String(issue.title ?? ""), String(issue.body ?? ""))}`,
+    dedupeKey: readyKey(repo, issue.number, issueBodyHash(String(issue.title ?? ""), String(issue.body ?? ""))),
     priority: KIND_PRIORITY.ready ?? 30,
     reason: `labeled:${repoConfig.ready.label}`,
   };
@@ -175,7 +170,7 @@ function routeTriage(payload: Record<string, unknown>, action: string, repo: str
     targetNumber: facts.number,
     headSha: null,
     // The body hash makes an edit a new piece of work while a replayed delivery stays a duplicate.
-    dedupeKey: `triage:${repo}#${facts.number}@${facts.bodyHash}`,
+    dedupeKey: triageKey(repo, facts.number, facts.bodyHash),
     priority: KIND_PRIORITY.triage ?? 10,
     reason: action,
   };

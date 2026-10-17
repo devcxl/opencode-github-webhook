@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { createLogger } from "../src/core/log.ts";
 import { GitHubError, createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
+import { parseRepo } from "../src/core/repo.ts";
 import {
   createPullRequestReview,
   hasReviewMarker,
   listPullRequestFiles,
-  parseRepo,
   reviewMarker,
   toPullRequestInfo,
 } from "../src/core/github/pulls.ts";

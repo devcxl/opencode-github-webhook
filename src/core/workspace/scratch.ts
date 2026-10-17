@@ -1,6 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+/** Where a text-only session runs: a stable per-repository scratch directory, not a worktree. */
+export type ScratchDirProvider = (input: { repo: string }) => Promise<string>;
+
 /**
  * Triage sessions need no repository code, so they run in a throwaway directory instead of a git
  * worktree (design §7 W2).

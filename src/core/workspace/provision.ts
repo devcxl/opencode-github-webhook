@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Logger } from "../log.ts";
-import { parseRepo } from "../github/pulls.ts";
+import { parseRepo } from "../repo.ts";
 import { runGitOrThrow } from "./git.ts";
 
 export interface WorkspaceRequest {

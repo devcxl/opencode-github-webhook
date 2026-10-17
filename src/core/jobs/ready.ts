@@ -13,7 +13,7 @@ import {
 import type { WriteQueue } from "../github/writeQueue.ts";
 import { workResult, type WorkResult } from "../output/schema.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
-import { issueBodyHash } from "../router/route.ts";
+import { issueBodyHash } from "../business-keys.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { spentToday } from "../store/budget.ts";
 import { appendJobEvent } from "../store/db.ts";
@@ -22,12 +22,10 @@ import { ContractSessionError, runContractSession } from "./session-run.ts";
 import { classifyIssue } from "./classify.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 import type { BaseWorkspace } from "../workspace/provision.ts";
+import type { ScratchDirProvider } from "../workspace/scratch.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
 import { runImplement } from "./implement.ts";
 import { buildReplyComment, type Publisher } from "./publish.ts";
-
-/** Stable per-repository directory for text-only sessions (see core/workspace/scratch.ts). */
-export type ScratchDirProvider = (input: { repo: string }) => Promise<string>;
 
 export interface ReadyJobDeps {
   config: Config;

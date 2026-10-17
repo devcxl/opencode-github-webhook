@@ -320,7 +320,9 @@ export function updateJobSession(db: Database, id: string, patch: { sessionId?: 
 export interface RecoveryResult {
   requeued: number;
   failed: number;
-}/**
+}
+
+/**
  * On load, a job left in `running` state by a previous process is either put back in the queue or
  * given up on. Only stale rows are touched, so a job that another instance is actively running
  * (design §9.1) keeps going.

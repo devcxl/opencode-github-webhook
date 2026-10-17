@@ -1,10 +1,5 @@
 import type { GitHubClient } from "./client.ts";
-
-export function parseRepo(fullName: string): { owner: string; name: string } {
-  const [owner, name] = fullName.split("/");
-  if (!owner || !name) throw new Error(`invalid repository name: ${fullName}`);
-  return { owner, name };
-}
+import { parseRepo } from "../repo.ts";
 
 export interface PullRequestInfo {
   number: number;
@@ -148,35 +143,6 @@ export async function createPullRequestReview(
     { body: payload },
   );
   return { id: Number(raw.id), htmlUrl: String(raw.html_url ?? "") };
-}
-
-export async function createIssueComment(
-  client: GitHubClient,
-  input: { repo: string; number: number; body: string },
-): Promise<{ id: number; htmlUrl: string }> {
-  const { owner, name } = parseRepo(input.repo);
-  const raw = await client.request<Record<string, any>>(
-    "POST",
-    `/repos/${owner}/${name}/issues/${input.number}/comments`,
-    { body: { body: input.body } },
-  );
-  return { id: Number(raw.id), htmlUrl: String(raw.html_url ?? "") };
-}
-
-export async function listIssueComments(
-  client: GitHubClient,
-  input: { repo: string; number: number; limit?: number },
-): Promise<{ id: number; body: string | null; login: string | null }[]> {
-  const { owner, name } = parseRepo(input.repo);
-  const raw = await client.request<Record<string, any>[]>(
-    "GET",
-    `/repos/${owner}/${name}/issues/${input.number}/comments?per_page=${Math.min(input.limit ?? 100, 100)}`,
-  );
-  return raw.map((comment) => ({
-    id: Number(comment.id),
-    body: typeof comment.body === "string" ? comment.body : null,
-    login: comment.user?.login ?? null,
-  }));
 }
 
 export interface OpenPullRequest {

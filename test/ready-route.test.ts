@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { validateConfig } from "../src/core/config.ts";
 import { route } from "../src/core/router/route.ts";
-import { issueBodyHash } from "../src/core/router/route.ts";
+import { issueBodyHash } from "../src/core/business-keys.ts";
 
 const config = validateConfig({ repos: { "devcxl/xxxxxxxx": { ready: { label: "ready" } } } });
 

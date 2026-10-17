@@ -9,7 +9,7 @@ import { buildReplyComment, type Publisher } from "../src/core/jobs/publish.ts";
 import type { JobHandler, JobOutcome } from "../src/core/jobs/types.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { WorkResult } from "../src/core/output/schema.ts";
-import { issueBodyHash } from "../src/core/router/route.ts";
+import { issueBodyHash } from "../src/core/business-keys.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
 import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
 import { upsertIssueState } from "../src/core/store/issueState.ts";

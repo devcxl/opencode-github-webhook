@@ -4,8 +4,7 @@ import { createGitHubClient } from "../src/core/github/client.ts";
 import { createWriteQueue } from "../src/core/github/writeQueue.ts";
 import type { JobOutcome, JobHandler } from "../src/core/jobs/types.ts";
 import { createTriageHandler } from "../src/core/jobs/triage.ts";
-import { selectLabels } from "../src/core/jobs/classify.ts";
-import { issueBodyHash } from "../src/core/router/route.ts";
+import { issueBodyHash } from "../src/core/business-keys.ts";
 import { createLogger } from "../src/core/log.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
 import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
@@ -216,23 +215,6 @@ function triageText(overrides: Record<string, unknown> = {}): string {
     "```",
   ].join("\n");
 }
-
-describe("selectLabels", () => {
-  test("keeps only allowed labels above the bar", () => {
-    const result = selectLabels(
-      [
-        { name: "bug", confidence: 0.9 },
-        { name: "feature", confidence: 0.4 },
-        { name: "invented", confidence: 1 },
-        { name: "bug", confidence: 0.7 },
-      ],
-      new Set(["bug", "feature"]),
-      0.6,
-    );
-    expect(result.accepted).toEqual(["bug"]);
-    expect(result.rejected).toEqual(["feature", "invented"]);
-  });
-});
 
 describe("triage job", () => {
   test("dry run plans labels, persists the intent, and writes nothing", async () => {

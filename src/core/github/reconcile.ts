@@ -1,6 +1,7 @@
 import type { GitHubClient } from "./client.ts";
-import { parseRepo, toPullRequestInfo } from "./pulls.ts";
-import { issueBodyHash } from "../router/route.ts";
+import { toPullRequestInfo } from "./pulls.ts";
+import { issueBodyHash } from "../business-keys.ts";
+import { parseRepo } from "../repo.ts";
 import type { SnapshotPullRequest, SnapshotReadyIssue } from "../reconcile/plan.ts";
 
 /** Open pull requests, shaped for the planner. One request. */

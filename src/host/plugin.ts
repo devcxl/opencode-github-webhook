@@ -139,16 +139,18 @@ export default Plugin.define({
       github,
       writes,
       logger,
-      push: ({ repo, branch }) =>
-        pushBranch({
+      push: ({ repo, branch }) => {
+        const repoConfig = config.repos[repo];
+        return pushBranch({
           repo,
           branch,
-          remoteUrl: remoteUrlFor({ repo, ...(config.repos[repo]?.remoteUrl ? { remoteUrl: config.repos[repo]!.remoteUrl! } : {}) }),
+          remoteUrl: remoteUrlFor({ repo, ...(repoConfig?.remoteUrl ? { remoteUrl: repoConfig.remoteUrl } : {}) }),
           token,
           worktreesRoot,
-          ...(config.repos[repo]?.localPath ? { localPath: config.repos[repo]!.localPath! } : {}),
+          ...(repoConfig?.localPath ? { localPath: repoConfig.localPath } : {}),
           logger,
-        }),
+        });
+      },
     });
 
     const handlers: Record<string, JobHandler> = {

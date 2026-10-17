@@ -11,7 +11,8 @@ import {
   listRepoLabels,
 } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
-import { issueBodyHash } from "../router/route.ts";
+import { issueBodyHash } from "../business-keys.ts";
+import type { ScratchDirProvider } from "../workspace/scratch.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
@@ -19,9 +20,6 @@ import { classifyIssue } from "./classify.ts";
 import { handleBudgetStop, publishBudgetNotice } from "./budget-notice.ts";
 import { ContractSessionError } from "./session-run.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
-
-/** Stable per-repository directory for text-only sessions (see core/workspace/scratch.ts). */
-export type ScratchDirProvider = (input: { repo: string }) => Promise<string>;
 
 export interface TriageJobDeps {
   config: Config;

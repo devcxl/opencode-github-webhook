@@ -1,3 +1,4 @@
+import { readyKey, reviewKey } from "../business-keys.ts";
 import type { Config } from "../config.ts";
 import { KIND_PRIORITY } from "../store/jobs.ts";
 
@@ -86,7 +87,7 @@ export function planReconciliation(input: { snapshot: ReconcileSnapshot; config:
   if (repoConfig.review.enabled && canRun("review")) {
     for (const pull of snapshot.pulls) {
       const target = `${snapshot.repo}#${pull.number}`;
-      const dedupeKey = `review:${snapshot.repo}#${pull.number}@${pull.headSha}`;
+      const dedupeKey = reviewKey(snapshot.repo, pull.number, pull.headSha);
 
       if (pull.draft) skipped.push({ target, reason: "draft" });
       else if (pull.fromFork && !repoConfig.allowForks) skipped.push({ target, reason: "fork-not-allowed" });
@@ -111,7 +112,7 @@ export function planReconciliation(input: { snapshot: ReconcileSnapshot; config:
   if (canRun("ready")) {
     for (const issue of snapshot.readyIssues) {
       const target = `${snapshot.repo}#${issue.number}`;
-      const dedupeKey = `ready:${snapshot.repo}#${issue.number}@${issue.bodyHash}`;
+      const dedupeKey = readyKey(snapshot.repo, issue.number, issue.bodyHash);
 
       if (!issue.labelActor) skipped.push({ target, reason: "no-label-actor" });
       else if (handled.has(dedupeKey)) skipped.push({ target, reason: `job-${handled.get(dedupeKey)}` });

@@ -1,5 +1,5 @@
 import type { GitHubClient } from "./client.ts";
-import { parseRepo } from "./pulls.ts";
+import { parseRepo } from "../repo.ts";
 
 export interface IssueInfo {
   number: number;

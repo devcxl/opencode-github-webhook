@@ -8,7 +8,7 @@ import {
 } from "../src/core/jobs/classify.ts";
 import { ContractSessionError } from "../src/core/jobs/session-run.ts";
 import { createLogger } from "../src/core/log.ts";
-import { issueBodyHash } from "../src/core/router/route.ts";
+import { issueBodyHash } from "../src/core/business-keys.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
 import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
 import { getIssueState } from "../src/core/store/issueState.ts";

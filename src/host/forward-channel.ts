@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import type { Config } from "../core/config.ts";
 import type { GitHubClient } from "../core/github/client.ts";
-import { parseRepo } from "../core/github/pulls.ts";
+import { parseRepo } from "../core/repo.ts";
 import type { Logger } from "../core/log.ts";
 import { createDeliveryHandler, type DeliveryHandler } from "./delivery.ts";
 
