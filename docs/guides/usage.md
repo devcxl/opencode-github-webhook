@@ -286,7 +286,8 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 - **轮转**：单文件到 5 MiB 就改名为 `ghw.log.1`，只保留这一份（磁盘占用上限约 10 MiB）；长时间开 debug
   也不会无限增长。上限与份数是常量，没有配置键。
 - **写失败**：目录不可写 / 磁盘满时，本进程停用文件写入并向 stdout 提示一次，主流程继续。
-- 常用字段：`jobId`、`kind`、`repo`、`targetNumber`、`status`、`reason`，
+- 常用字段示例（实际以每行输出为准，全部 camelCase）：信封恒为 `ts`、`level`、`msg`；业务字段如
+  `repo`、`event`、`action`、`deliveryId`、`jobId`、`kind`、`targetNumber`、`sessionID`、`status`、`reason`、`outcome`、`error`。
   护栏相关：`护栏：已记录该 agent 的工具集`（每个 agent 首次请求时打印**真实工具面**）、`护栏：模型请求前已裁剪工具`、
   `护栏：已拦截一次工具调用`、`护栏：无人值守 session 里的 ask 已拒绝`、`护栏：无人值守 session 的权限请求已拒绝`。
   每任务的阶段流转在 `job_events` 表里（`status` 之外的第二手线索）。
