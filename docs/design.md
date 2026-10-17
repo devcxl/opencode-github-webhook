@@ -479,7 +479,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 
 ## 10. 可观测性与可回滚
 
-- **结构化日志**（JSON 单行）：`{ts, level, delivery_id, event, action, repo, target, job_id, kind, session_id, phase, outcome, error}`；token/secret 全局脱敏。
+- **结构化日志**（JSON 单行）：信封恒为 `{ts, level, msg}`；其余字段随调用点而定（全部 camelCase，值为 `undefined` 的字段不输出），常见的有 `repo`、`event`、`action`、`deliveryId`、`jobId`、`kind`、`targetNumber`、`sessionID`、`status`、`reason`、`outcome`、`error`、`agent`、`tool`；token/secret 全局脱敏。
 - **日志默认落盘**：同一份脱敏后的 JSON 行既写 stdout，也追加到 `<状态目录>/ghw.log`（默认 `$XDG_STATE_HOME/opencode-github-webhook/ghw.log`，与 `ghw.db` 同处）。文件权限 0600；单文件上限 5 MiB，到限改名为 `ghw.log.1` 并只保留这一份（常量，不做配置键）。
   - 配置 `logFile`：缺省用上述路径；`"off"` 关闭落盘；其他字符串即自定义路径。与 `logLevel` 一样只在 `setup` 时读取一次，改动需重启 opencode。
   - 打开/写入失败时本进程停用文件写入，并向 stdout 提示一次；主流程不受影响。
