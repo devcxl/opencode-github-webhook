@@ -105,7 +105,15 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
     const marker = reviewMarker(pr.headSha);
     if (!deps.config.dryRun) {
       const reviews = await listReviews(deps.github, job.repo, prNumber);
-      if (hasReviewMarker(reviews, marker)) return { status: "skipped", reason: "already-reviewed" };
+      if (hasReviewMarker(reviews, marker)) {
+        logger.debug("作业：review 已评审过同一 head，跳过", {
+          repo: job.repo,
+          pr: prNumber,
+          jobId: job.id,
+          headSha: pr.headSha,
+        });
+        return { status: "skipped", reason: "already-reviewed" };
+      }
     }
 
     // 当日额度已经用完时，连 checkout 都不去取。
@@ -125,6 +133,15 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       token: deps.gitToken,
     });
     phase("workspace-ready", `${workspace.path} (diff ${workspace.diffLines} lines)`);
+    logger.debug("作业：review 工作区就绪", {
+      repo: job.repo,
+      pr: prNumber,
+      jobId: job.id,
+      path: workspace.path,
+      diffLines: workspace.diffLines,
+      truncated: workspace.truncated,
+      headSha: pr.headSha,
+    });
 
     // 会话之前先取文件列表：prompt 必须给出评论可以指向的新文件行号，
     // 否则 agent 容易去数 diff 文件内部的行号。
@@ -134,6 +151,26 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       .slice(0, 30)
       .map((file) => ({ path: file.filename, lines: formatLineRanges(commentableLines(file.patch)) }));
     phase("files-fetched", `${files.length} files, commentable lines: ${commentable.map((entry) => `${entry.path}:${entry.lines}`).join(" ")}`);
+    logger.debug("作业：review 行号映射", {
+      repo: job.repo,
+      pr: prNumber,
+      jobId: job.id,
+      files: files.length,
+      commentableFiles: commentable.length,
+      paths: commentable.map((entry) => entry.path),
+    });
+    logger.debug("作业：review prompt 要点", {
+      repo: job.repo,
+      pr: prNumber,
+      jobId: job.id,
+      headSha: pr.headSha,
+      changedFiles: pr.changedFiles,
+      changedLines,
+      diffLines: workspace.diffLines,
+      diffTruncated: workspace.truncated,
+      minSeverity: repoConfig.review.minSeverity,
+      agent: deps.config.agents.review,
+    });
 
     let sessionId: string | undefined;
     try {
@@ -197,6 +234,26 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
         severityAtLeast(comment.severity, repoConfig.review.minSeverity),
       );
       const { located, dropped } = partitionCommentable(aboveThreshold, patches);
+
+      logger.debug("作业：review 会话结果", {
+        repo: job.repo,
+        pr: prNumber,
+        jobId: job.id,
+        sessionId,
+        verdict: review.verdict,
+        comments: review.comments.length,
+        aboveThreshold: aboveThreshold.length,
+        located: located.length,
+        dropped: dropped.length,
+      });
+      if (dropped.length > 0) {
+        logger.debug("作业：review 意见无法定位到 diff 行", {
+          repo: job.repo,
+          pr: prNumber,
+          jobId: job.id,
+          dropped: dropped.map((comment) => `${comment.path}:${comment.line}`),
+        });
+      }
 
       const cost = await deps.runtime.cost(sessionId).catch(() => null);
       const body = buildReviewBody({ review, dropped, model: deps.model, cost, sessionId, headSha: pr.headSha });

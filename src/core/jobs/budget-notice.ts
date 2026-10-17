@@ -73,7 +73,15 @@ export async function publishBudgetNotice(
 
   const marker = commentMarker(input.jobId);
   const existing = await listIssueComments(deps.github, { repo: input.repo, number: input.number });
-  if (hasCommentMarker(existing, marker)) return false;
+  if (hasCommentMarker(existing, marker)) {
+    deps.logger.debug("预算：中止说明已存在，跳过发送", {
+      repo: input.repo,
+      number: input.number,
+      jobId: input.jobId,
+      reason: input.reason,
+    });
+    return false;
+  }
 
   await deps.writes.run(`budget-notice:${input.repo}#${input.number}`, () =>
     createIssueComment(deps.github, {
@@ -96,6 +104,23 @@ export async function handleBudgetStop(
   if (!(input.error instanceof ContractSessionError)) return false;
   const { reason, spend } = input.error;
   if (reason !== "budget" && reason !== "daily-cap") return false;
+
+  deps.logger.debug("预算：判定为预算中止", {
+    repo: input.repo,
+    number: input.number,
+    jobId: input.jobId,
+    kind: input.kind,
+    reason,
+    ...(spend
+      ? {
+          tripped: spend.tripped,
+          usd: spend.usd,
+          limitUsd: spend.limitUsd,
+          tokens: spend.tokens,
+          limitTokens: spend.limitTokens,
+        }
+      : {}),
+  });
 
   await publishBudgetNotice(deps, {
     repo: input.repo,
@@ -134,6 +159,15 @@ export async function handleContractFailure(
     kind: input.kind,
   });
   if (noticed) input.phase("budget-notice");
+  deps.logger.debug("预算：契约失败映射为作业结果", {
+    repo: input.repo,
+    number: input.number,
+    jobId: input.jobId,
+    kind: input.kind,
+    status: error.status,
+    reason: error.reason,
+    noticed,
+  });
   return {
     status: error.status,
     reason: error.reason,
@@ -161,6 +195,15 @@ export async function precheckDailyCap(
   },
 ): Promise<boolean> {
   const spent = spentToday(input.db, input.now);
+  deps.logger.debug("预算：每日额度预检", {
+    repo: input.repo,
+    number: input.number,
+    jobId: input.jobId,
+    kind: input.kind,
+    spentUsd: spent,
+    limitUsd: input.limits.dailyUsd,
+    exceeded: spent >= input.limits.dailyUsd,
+  });
   if (spent < input.limits.dailyUsd) return false;
   await publishBudgetNotice(deps, {
     repo: input.repo,

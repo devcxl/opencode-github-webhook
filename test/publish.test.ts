@@ -58,12 +58,13 @@ function makeConfig(dryRun = false): Config {
 function makePublisher(
   fixture: Awaited<ReturnType<typeof makeGitFixture>>,
   dryRun = false,
+  publisherLogger = logger,
 ): Publisher {
   return createPublisher({
     config: makeConfig(dryRun),
     github: makeGithub(),
     writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
-    logger,
+    logger: publisherLogger,
     push: ({ repo, branch }) =>
       pushBranch({
         repo,
@@ -252,6 +253,32 @@ describe("publisher: comments", () => {
       await makePublisher(fixture, true).acknowledge({ repo: REPO, number: ISSUE, jobId: "job-1", branch: "gh-bot/issue-3" }),
     ).toBe(false);
     expect(calls).toHaveLength(0);
+  });
+
+  test("a comment skipped by its marker says so at debug level only", async () => {
+    const fixture = await makeGitFixture();
+    reset({ comments: [{ id: 1, body: "earlier\n<!-- ghw:job-1:ack -->", user: { login: "devcxl" } }] });
+    const lines: { level: string; msg: string; repo?: string; number?: number; jobId?: string; label?: string }[] = [];
+    const publisher = makePublisher(
+      fixture,
+      false,
+      createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
+    );
+
+    expect(await publisher.acknowledge({ repo: REPO, number: ISSUE, jobId: "job-1", branch: "gh-bot/issue-3" })).toBe(false);
+
+    const skipped = lines.find((line) => line.level === "debug" && line.msg === "写回：评论已存在，跳过发送");
+    expect(skipped).toMatchObject({ repo: REPO, number: ISSUE, jobId: "job-1", label: "ack" });
+
+    // 默认 info 级看不到这条解释：它只在排障时有用，不增加日常输出。
+    const quiet: { level: string; msg: string }[] = [];
+    const quietPublisher = makePublisher(
+      fixture,
+      false,
+      createLogger({ level: "info", write: (line) => quiet.push(JSON.parse(line)) }),
+    );
+    expect(await quietPublisher.acknowledge({ repo: REPO, number: ISSUE, jobId: "job-1", branch: "gh-bot/issue-3" })).toBe(false);
+    expect(quiet.some((line) => line.msg === "写回：评论已存在，跳过发送")).toBe(false);
   });
 });
 

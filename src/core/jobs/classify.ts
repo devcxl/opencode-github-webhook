@@ -78,6 +78,21 @@ export function selectLabels(
   return { accepted, rejected };
 }
 
+/** 已存分类结果不可复用的原因，只用于 debug 日志。 */
+type ReuseMiss = "no-state" | "body-changed" | "expired";
+
+function inspectStoredClassification(
+  db: Database,
+  input: { repo: string; number: number; bodyHash: string; now?: number; maxAgeMs?: number },
+): { stored: { intent: string; confidence: number } | null; miss: ReuseMiss | null } {
+  const state = getIssueState(db, input.repo, input.number);
+  if (!state || !state.intent) return { stored: null, miss: "no-state" };
+  if (state.bodyHash !== input.bodyHash) return { stored: null, miss: "body-changed" };
+  const age = (input.now ?? Date.now()) - (state.triagedAt ?? 0);
+  if (age > (input.maxAgeMs ?? DEFAULT_REUSE_MS)) return { stored: null, miss: "expired" };
+  return { stored: { intent: state.intent, confidence: state.confidence ?? 0 }, miss: null };
+}
+
 /**
  * 这份 issue 内容已存的分类结果；没有可用结果时返回 null：还没有状态、正文变了（issue 被编辑过）、
  * 或已过期不可信。
@@ -86,11 +101,7 @@ export function storedClassification(
   db: Database,
   input: { repo: string; number: number; bodyHash: string; now?: number; maxAgeMs?: number },
 ): { intent: string; confidence: number } | null {
-  const state = getIssueState(db, input.repo, input.number);
-  if (!state || !state.intent || state.bodyHash !== input.bodyHash) return null;
-  const age = (input.now ?? Date.now()) - (state.triagedAt ?? 0);
-  if (age > (input.maxAgeMs ?? DEFAULT_REUSE_MS)) return null;
-  return { intent: state.intent, confidence: state.confidence ?? 0 };
+  return inspectStoredClassification(db, input).stored;
 }
 
 /**
@@ -104,7 +115,7 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
   const { facts } = input;
 
   if (input.reuse) {
-    const stored = storedClassification(input.db, {
+    const { stored, miss } = inspectStoredClassification(input.db, {
       repo: facts.repo,
       number: facts.number,
       bodyHash: input.bodyHash,
@@ -126,7 +137,23 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
         reused: true,
       };
     }
+    deps.logger.debug("作业：分类结果不可复用，改为询问模型", {
+      repo: facts.repo,
+      issue: facts.number,
+      jobId: input.jobId,
+      reason: miss,
+    });
   }
+
+  deps.logger.debug("作业：分类会话开始", {
+    repo: facts.repo,
+    issue: facts.number,
+    jobId: input.jobId,
+    allowedLabels: input.allowedLabels.map((label) => label.name),
+    currentLabels: facts.currentLabels,
+    minConfidence: input.minConfidence,
+    budgeted: Boolean(input.budget),
+  });
 
   const { value: result, sessionId } = await runContractSession(deps, {
     db: input.db,
@@ -165,6 +192,18 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
     new Set(input.allowedLabels.map((label) => label.name)),
     input.minConfidence,
   );
+
+  deps.logger.debug("作业：分类结果与 label 过滤", {
+    repo: facts.repo,
+    issue: facts.number,
+    jobId: input.jobId,
+    intent: result.intent,
+    confidence: result.confidence,
+    proposed: result.labels.map((label) => `${label.name}@${label.confidence}`),
+    accepted,
+    rejected,
+    hasComment: Boolean(result.comment),
+  });
 
   upsertIssueState(
     input.db,

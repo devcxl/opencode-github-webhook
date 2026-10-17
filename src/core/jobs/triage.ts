@@ -71,6 +71,12 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
 
     const since = now() - DAY_MS;
     const triagedToday = countStartedJobsSince(db, { repo: job.repo, kind: "triage", since });
+    logger.debug("作业：triage 每日额度预检", {
+      repo: job.repo,
+      issue: issueNumber,
+      count: triagedToday,
+      max: repoConfig.triage.maxPerDay,
+    });
     if (triagedToday > repoConfig.triage.maxPerDay) {
       return { status: "skipped", reason: `daily-cap:${triagedToday}` };
     }
@@ -95,6 +101,14 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
       configured.filter((label) => repoLabelNames.has(label.name) || creatable).map((label) => label.name),
     );
     phase("labels-resolved", `allowed=[${[...allowed].join(",")}] current=[${issue.labels.join(",")}]`);
+    logger.debug("作业：triage label 集合判定", {
+      repo: job.repo,
+      issue: issueNumber,
+      configured: configured.map((label) => label.name),
+      missingInRepo: missingConfigured.map((label) => label.name),
+      creatable,
+      allowed: [...allowed],
+    });
 
     const scratch = await deps.scratchDir({ repo: job.repo });
 
@@ -153,6 +167,19 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
       "planned",
       `intent=${classification.intent} confidence=${classification.confidence} apply=[${missing.join(",")}] rejected=[${classification.rejectedLabels.join(",")}]`,
     );
+    logger.debug("作业：triage 计划动作", {
+      repo: job.repo,
+      issue: issueNumber,
+      jobId: job.id,
+      intent: classification.intent,
+      confidence: classification.confidence,
+      reused: classification.reused,
+      accepted,
+      alreadyApplied: accepted.filter((label) => issue.labels.includes(label)),
+      willApply: missing,
+      rejected: classification.rejectedLabels,
+      willComment: Boolean(classification.comment) && repoConfig.triage.postComment,
+    });
 
     const commentBody = deps.config.dryRun ? null : (classification.comment ?? null);
     if (deps.config.dryRun) {
@@ -169,9 +196,16 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     }
 
     if (missing.length > 0) {
+      const toCreate = missing.filter((label) => !repoLabelNames.has(label));
+      logger.debug("作业：triage 应用 label", {
+        repo: job.repo,
+        issue: issueNumber,
+        apply: missing,
+        create: toCreate,
+      });
       // 只创建即将要打的 label：把所有"配置了但仓库里没有"的 label 都建出来会污染仓库的 label 空间
       //（design §7 W2）。
-      for (const name of missing.filter((label) => !repoLabelNames.has(label))) {
+      for (const name of toCreate) {
         const definition = repoConfig.triage.labels[name];
         await deps.writes.run(`label-create:${job.repo}:${name}`, () =>
           createRepoLabel(deps.github, job.repo, {
@@ -199,6 +233,12 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
           }),
         );
         phase("comment-posted");
+      } else {
+        logger.debug("作业：triage 说明评论已存在，跳过", {
+          repo: job.repo,
+          issue: issueNumber,
+          jobId: job.id,
+        });
       }
     }
 
