@@ -25,9 +25,9 @@
 
 ```
 # 启动：清扫 → 创建 → 连接 → 激活
-"msg":"forward channel deleted a stale dev webhook","hookId":699073625
-"msg":"forward channel swept stale dev webhooks","deleted":1
-"msg":"forward channel connected","hookId":699073819,"events":["pull_request","issues"]
+"msg":"转发通道：已删除陈旧的 dev webhook","hookId":699073625
+"msg":"转发通道：已清扫陈旧的 dev webhook","deleted":1
+"msg":"转发通道：已连接","hookId":699073819,"events":["pull_request","issues"]
 仓库里只剩一个 hook：699073819 active=true url=https://webhook-forwarder.github.com/hook
 
 # 真实事件（reconcile 已关 ⇒ 来源只能是通道）
@@ -67,8 +67,8 @@ ed9ac8a0-c965-11f1-89e2-b4dbf05c605d  issues labeled   202
 优雅停实例后：**仓库里 0 个 hook**，无残留监听、无非插件进程。但过程里暴露了第二处真问题：
 
 ```
-"msg":"forward channel closed","hookId":699073819,"code":1000
-"msg":"forward channel could not delete its dev webhook","hookId":699073819,
+"msg":"转发通道：连接已关闭","hookId":699073819,"code":1000
+"msg":"转发通道：无法删除 dev webhook","hookId":699073819,
   "error":"DELETE /repos/.../hooks/699073819 failed with 404: Not Found"
 ```
 
@@ -100,7 +100,7 @@ curl -s -u opencode:t29-pw -H 'content-type: application/json' -d '{"input":{}}'
   http://127.0.0.1:47440/api/rpc/ghw/status | jq '.output.plugin, .output.channel'
 # 3) 制造真实事件（任一）：给 issue 打 ready 标签、或新建 issue
 gh issue edit <n> --add-label ready
-# 4) 看回执与实际写回
-grep 'forward channel receipt' $P/server.log
+# 4) 看回执与实际写回（receipt 行是 debug 级，需 logLevel: "debug"）
+grep '转发通道：receipt 已回写' $P/server.log
 gh api repos/devcxl/opencode-github-webhook/hooks/<id>/deliveries
 ```

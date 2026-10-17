@@ -64,7 +64,7 @@ kill <opencode pid>   # 模拟更新/重启
 观测：
 
 - 重启前 DB：`del-accept-1 = running`、`del-accept-3 = queued`（数据未丢）。
-- 重启后日志：`recovered stale jobs from a previous run {"requeued":1,"failed":0}`。
+- 重启后日志：`worker：已回收上次运行遗留的陈旧 job {"requeued":1,"failed":0}`。
 - 随后两条任务都被领取并收尾（M0 无 handler → `skipped`），最终状态 `attempts=1`。
 
 ## 4. 端口争用与退避
@@ -76,14 +76,14 @@ node -e 'require("http").createServer((q,s)=>s.end("x")).listen(8080,"127.0.0.1"
 
 观测：
 
-- `"listener bind failed; will retry" retryInMs:1500 error:"Failed to start server. Is port 8080 in use?"`
-- 释放端口后：`"listener bound" port:8080`，`ss` 显示 opencode 持有 8080，`/healthz` 200。
+- `"msg":"接收器：绑定失败，将重试" retryInMs:1500 error:"Failed to start server. Is port 8080 in use?"`
+- 释放端口后：`"msg":"接收器：监听已绑定" port:8080`，`ss` 显示 opencode 持有 8080，`/healthz` 200。
 - 退避序列为 1.5s → 3s → 6s …（上限 60s，见设计 §9.1）。
 
 ## 5. 多实例并发（每个 location 一个实例共享同一队列）
 
 ```bash
-# 同一个隔离实例里先后激活两个 location → 两个插件实例（日志中 "github-webhook ready" 出现 2 次）
+# 同一个隔离实例里先后激活两个 location → 两个插件实例（日志中 "插件：github-webhook 就绪" 出现 2 次）
 # limits.concurrency = 2，因此每个实例还各有两条泵
 # 连发 6 条不同投递（multi-1 … multi-6）
 ```

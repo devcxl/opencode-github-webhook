@@ -231,7 +231,7 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 
 ### 6.2 调用级拦截
 
-命中即以明确理由失败并记日志（`guard blocked a tool call`，含 agent/tool/sessionID/reason）：
+命中即以明确理由失败并记日志（`护栏：已拦截一次工具调用`，含 agent/tool/sessionID/reason）：
 
 - `secret-path`：读 `.env`、`*.pem`、`*.key`、`id_rsa*`、`~/.aws`、`~/.ssh`、`~/.config/gh`、`.netrc`、`*credentials*`（`.env.example` 等模板除外）。
 - `secret-in-command`：命令里出现上述路径（`cat .env`、`python -c "open('.env')"` 都会被按 token 命中）。
@@ -287,8 +287,9 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
   也不会无限增长。上限与份数是常量，没有配置键。
 - **写失败**：目录不可写 / 磁盘满时，本进程停用文件写入并向 stdout 提示一次，主流程继续。
 - 常用字段：`jobId`、`kind`、`repo`、`targetNumber`、`status`、`reason`，
-  护栏相关：`guard measured the tool set`（每个 agent 首次请求时打印**真实工具面**）、`guard pruned tools`、
-  `guard blocked a tool call`、`guard refused an ask`。每任务的阶段流转在 `job_events` 表里（`status` 之外的第二手线索）。
+  护栏相关：`护栏：已记录该 agent 的工具集`（每个 agent 首次请求时打印**真实工具面**）、`护栏：模型请求前已裁剪工具`、
+  `护栏：已拦截一次工具调用`、`护栏：无人值守 session 里的 ask 已拒绝`、`护栏：无人值守 session 的权限请求已拒绝`。
+  每任务的阶段流转在 `job_events` 表里（`status` 之外的第二手线索）。
 
 ### 7.4 预算与重试
 
@@ -301,8 +302,8 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 | 症状 | 原因 | 处置 |
 | --- | --- | --- |
 | 事件静默丢失（转发器显示 2xx 但插件没收到） | `gh webhook forward --url` 写了 `localhost` → IPv6 | 改成 `http://127.0.0.1:8080/webhook` |
-| 插件没在监听 | 端口被占（`ghw db` 里会有 `listener bind failed` 重试日志） | 换 `listen.port`，或先腾出端口；`status.plugin.listening` 应为 `true` |
-| 什么写回都没有 | `dryRun` 默认 `true` | 看日志里的 `dry run: …`，确认后改 `false` |
+| 插件没在监听 | 端口被占（`ghw.log` 里会有 `接收器：绑定失败，将重试` 重试日志） | 换 `listen.port`，或先腾出端口；`status.plugin.listening` 应为 `true` |
+| 什么写回都没有 | `dryRun` 默认 `true` | 看日志里的 `dry run` 行（如 `作业：dry run，评审未发布` / `写回：dry run，未推送 branch、未开 PR`），确认后改 `false` |
 | 任务一直 `skipped: guard-not-active` | 会话目录对应的 location 里，插件实例没变成 active | 确认该目录能被 opencode 访问、配置合法；重试该任务 |
 | 任务 `skipped: actor-not-authorized:…` | PAT 查不到打标签者的权限（常见于 fine-grained） | 用 `ready.allowedUsers` 显式放行 |
 | 任务 `failed: invalid-output` | 模型输出不成契约（常见：输出被截断、把长答案塞进 JSON） | 换更强/输出更长的模型，或调小答案体量；先 `retry` 再看 |
