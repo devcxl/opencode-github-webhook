@@ -1,7 +1,5 @@
 // W2 triage 流程：分类 issue 后按闭集打 label、按需创建缺失 label，最后发可选的说明评论。
 // 分类逻辑在 classify.ts；这里的写入一律附加式，只增不减。
-import type { Config } from "../config.ts";
-import type { GitHubClient } from "../github/client.ts";
 import {
   addIssueLabels,
   commentMarker,
@@ -12,27 +10,14 @@ import {
   listIssueComments,
   listRepoLabels,
 } from "../github/issues.ts";
-import type { WriteQueue } from "../github/writeQueue.ts";
 import { issueBodyHash } from "../business-keys.ts";
-import type { ScratchDirProvider } from "../workspace/scratch.ts";
-import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
 import { classifyIssue } from "./classify.ts";
 import { handleContractFailure } from "./budget-notice.ts";
 import { budgetLimits } from "./session-run.ts";
+import type { JobDeps } from "./context.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
-
-export interface TriageJobDeps {
-  config: Config;
-  github: GitHubClient;
-  writes: WriteQueue;
-  runtime: BotSessionRuntime;
-  /** 纯文本会话的目录：triage 从不需要仓库代码。 */
-  scratchDir: ScratchDirProvider;
-  model?: ModelRef;
-  now?: () => number;
-}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -44,7 +29,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  *
  * 写入纪律：label 只增不减，始终落在配置的闭集内，且只打既被允许、又确实缺失的那些（design §8.4）。
  */
-export function createTriageHandler(deps: TriageJobDeps): JobHandler {
+export function createTriageHandler(deps: JobDeps): JobHandler {
   const now = deps.now ?? Date.now;
 
   return async (job, ctx): Promise<JobOutcome> => {
@@ -96,7 +81,7 @@ export function createTriageHandler(deps: TriageJobDeps): JobHandler {
     );
     phase("labels-resolved", `allowed=[${[...allowed].join(",")}] current=[${issue.labels.join(",")}]`);
 
-    const scratch = await deps.scratchDir({ repo: job.repo });
+    const scratch = await deps.workspace.scratch(job.repo);
 
     let classification;
     try {

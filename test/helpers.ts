@@ -56,3 +56,20 @@ export async function makeGitFixture(options: { commitMessage?: string } = {}): 
   await runGitOrThrow(["checkout", "main"], { cwd: clone }); // 让 clone 停在 base branch 上
   return { root, remote, headSha, clone };
 }
+
+/** 只实现测试真正用到的那些方法；其余留空，避免每个测试重复样板。 */
+export function fakeWorkspace(
+  overrides: Partial<import("../src/jobs/context.ts").WorkspaceProvider>,
+): import("../src/jobs/context.ts").WorkspaceProvider {
+  const missing = async () => {
+    throw new Error("this test did not provide that workspace capability");
+  };
+  return {
+    review: missing,
+    base: missing,
+    remove: async () => {},
+    scratch: async () => "/tmp/ghw-test-scratch",
+    runTests: async ({ command }) => ({ command, exitCode: 0, durationMs: 0, outputTail: "", timedOut: false }),
+    ...overrides,
+  };
+}

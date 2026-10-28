@@ -15,7 +15,7 @@ import { handleDelivery } from "../src/store/jobs.ts";
 import { runGitOrThrow } from "../src/workspace/git.ts";
 import { provisionBaseWorkspace, removeWorkspace } from "../src/workspace/provision.ts";
 import { runTestCommand, scrubbedEnvironment } from "../src/workspace/test-run.ts";
-import { makeGitFixture, tempDir } from "./helpers.ts";
+import { fakeWorkspace, makeGitFixture, tempDir } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const ISSUE = 3;
@@ -202,35 +202,37 @@ async function runImplementJob(
       github,
       writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
       runtime: makeRuntime(),
-      provisionBase: ({ repo, baseRef, jobId: id, createBranch }) =>
-        provisionBaseWorkspace({
-          repo,
-          baseRef,
-          jobId: id,
-          ...(createBranch ? { createBranch } : {}),
-          localPath: fixture.clone,
-          remoteUrl: `file://${fixture.remote}`,
-          token: "unused",
-          worktreesRoot: join(fixture.root, "worktrees"),
-          logger,
-        }),
-      removeWorkspace: (workspace, cleanupLogger) => removeWorkspace(workspace, cleanupLogger),
-      runTests: async ({ command, cwd }) => {
-        const result = await runTestCommand({
-          command,
-          cwd,
-          env: scrubbedEnvironment(process.env),
-          timeoutMs: 30_000,
-        });
-        state.output = result.outputTail;
-        return { ...result, exitCode: result.exitCode === 0 ? state.exitCode : result.exitCode };
-      },
+      gitToken: "unused",
       publisher: makePublisher(),
+      workspace: fakeWorkspace({
+        base: ({ repo, baseRef, jobId: id, createBranch }) =>
+          provisionBaseWorkspace({
+            repo,
+            baseRef,
+            jobId: id,
+            ...(createBranch ? { createBranch } : {}),
+            localPath: fixture.clone,
+            remoteUrl: `file://${fixture.remote}`,
+            token: "unused",
+            worktreesRoot: join(fixture.root, "worktrees"),
+            logger,
+          }),
+        remove: (workspace, cleanupLogger) => removeWorkspace(workspace, cleanupLogger),
+        runTests: async ({ command, cwd }) => {
+          const result = await runTestCommand({
+            command,
+            cwd,
+            env: scrubbedEnvironment(process.env),
+            timeoutMs: 30_000,
+          });
+          state.output = result.outputTail;
+          return { ...result, exitCode: result.exitCode === 0 ? state.exitCode : result.exitCode };
+        },
+      }),
     },
     {
       job,
-      db,
-      logger,
+      run: { db, logger, signal: new AbortController().signal },
       issue: {
         number: ISSUE,
         title: "guard clause missing",

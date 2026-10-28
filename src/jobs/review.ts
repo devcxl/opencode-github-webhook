@@ -1,8 +1,5 @@
 // W1 review 流程：取 PR → 新鲜度与规模闸门 → 幂等查重 → 隔离 worktree 里跑一次评审会话 →
 // 定位行内评论，最后经串行写队列发布一条 COMMENT review。
-import type { Config } from "../config.ts";
-import type { GitHubClient } from "../github/client.ts";
-import type { WriteQueue } from "../github/writeQueue.ts";
 import {
   createPullRequestReview,
   getPullRequest,
@@ -12,32 +9,15 @@ import {
   reviewMarker,
 } from "../github/pulls.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
-import type { Logger } from "../log.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
 import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
 import { budgetLimits, runContractSession } from "./session-run.ts";
 import { sessionFooter } from "./session-footer.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
-import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
+import type { ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
-import type { Workspace, WorkspaceRequest } from "../workspace/provision.ts";
-
-/** 由宿主填写的 workspace 字段（roots、limits、logger）。 */
-export type ProvisionRequest = Omit<WorkspaceRequest, "worktreesRoot" | "maxDiffLines" | "logger">;
-
-export interface ReviewJobDeps {
-  config: Config;
-  github: GitHubClient;
-  writes: WriteQueue;
-  runtime: BotSessionRuntime;
-  provision: (request: ProvisionRequest) => Promise<Workspace>;
-  remove: (workspace: Workspace, logger: Logger) => Promise<void>;
-  worktreesRoot: string;
-  gitToken: string;
-  model?: ModelRef;
-  now?: () => number;
-}
+import type { JobDeps } from "./context.ts";
 
 function inlineBody(comment: ReviewComment): string {
   return `**[${comment.severity}]** ${comment.body}`;
@@ -70,7 +50,7 @@ export function buildReviewBody(input: {
  * 顺序很重要：先过新鲜度过滤，再查幂等，然后开隔离 worktree、跑带 guard 的会话，
  * 最后才通过串行写队列发布一次。
  */
-export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
+export function createReviewHandler(deps: JobDeps): JobHandler {
   const now = deps.now ?? Date.now;
 
   return async (job, ctx): Promise<JobOutcome> => {
@@ -116,7 +96,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
     );
     if (capped) return { status: "expired", reason: "daily-cap" };
 
-    const workspace = await deps.provision({
+    const workspace = await deps.workspace.review({
       repo: job.repo,
       prNumber,
       baseRef: pr.baseRef,
@@ -237,7 +217,7 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
       deps.runtime.forget(sessionId);
       return { status: "succeeded", reason: "published", sessionId, directory: workspace.path };
     } finally {
-      await deps.remove(workspace, logger).catch((error: unknown) => {
+      await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
         logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
       });
     }

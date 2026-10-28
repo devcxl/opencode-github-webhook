@@ -11,7 +11,7 @@ import { listJobEvents, openDatabase } from "../src/store/db.ts";
 import { getIssueState } from "../src/store/issueState.ts";
 import { handleDelivery } from "../src/store/jobs.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
-import { tempDbPath } from "./helpers.ts";
+import { fakeWorkspace, tempDbPath } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const ISSUE = 11;
@@ -185,7 +185,11 @@ async function runTriage(config: Config): Promise<{ outcome: JobOutcome; db: Ret
     github: makeGithub(),
     writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
     runtime: makeRuntime(),
-    scratchDir: async ({ repo }) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
+    gitToken: "unused",
+    publisher: {} as never,
+    workspace: fakeWorkspace({
+      scratch: async (repo) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
+    }),
   });
 
   let captured: JobOutcome | null = null;
@@ -352,7 +356,11 @@ describe("triage job", () => {
       github: makeGithub(),
       writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
       runtime: makeRuntime(),
-      scratchDir: async ({ repo }) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
+      gitToken: "unused",
+      publisher: {} as never,
+      workspace: fakeWorkspace({
+        scratch: async (repo) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
+      }),
     });
     const loop = createWorkerLoop({ config, db, logger, handlers: { triage: handler } });
 

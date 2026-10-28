@@ -1,7 +1,5 @@
 // W3 ready 流程的入口：先鉴权（`ready` label 即人工批准），再用共用分类判断意图——
 // question 走答复评论，其余走 implement；开工前先过每日预算预检。
-import type { Config } from "../config.ts";
-import type { GitHubClient } from "../github/client.ts";
 import {
   commentMarker,
   createIssueComment,
@@ -12,46 +10,18 @@ import {
   listIssueComments,
   type RepoPermission,
 } from "../github/issues.ts";
-import type { WriteQueue } from "../github/writeQueue.ts";
 import { workResult, type WorkResult } from "../output/schema.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../business-keys.ts";
-import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
 import { budgetLimits, runContractSession } from "./session-run.ts";
+import { buildReplyComment } from "./publish.ts";
 import { sessionFooter } from "./session-footer.ts";
 import { classifyIssue } from "./classify.ts";
+import type { JobDeps } from "./context.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
-import type { BaseWorkspace } from "../workspace/provision.ts";
-import type { ScratchDirProvider } from "../workspace/scratch.ts";
-import type { TestRunResult } from "../workspace/test-run.ts";
 import { runImplement } from "./implement.ts";
-import { buildReplyComment, type Publisher } from "./publish.ts";
-
-export interface ReadyJobDeps {
-  config: Config;
-  github: GitHubClient;
-  writes: WriteQueue;
-  runtime: BotSessionRuntime;
-  /** 分类会话用的目录；答复本身在 checkout 里跑。 */
-  scratchDir: ScratchDirProvider;
-  provisionBase: (request: {
-    repo: string;
-    baseRef: string;
-    jobId: string;
-    createBranch?: string;
-    /** 复用操作者的 clone / 非默认 remote，和 review 流程的做法一致。 */
-    localPath?: string;
-    remoteUrl?: string;
-  }) => Promise<BaseWorkspace>;
-  /** 运行仓库配置的测试命令（脱敏环境由宿主提供）。 */
-  runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
-  publisher: Publisher;
-  removeWorkspace: (workspace: BaseWorkspace, logger: import("../log.ts").Logger) => Promise<void>;
-  model?: ModelRef;
-  now?: () => number;
-}
 
 /**
  * W3 —— 处理维护者用 `ready` label 授权的 issue（design §7）。
@@ -61,7 +31,7 @@ export interface ReadyJobDeps {
  *   2. 这是什么 issue？—— 用共用分类（结果还新鲜就直接复用）；
  *   3. 到这一步才开始干活。
  */
-export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
+export function createReadyHandler(deps: JobDeps): JobHandler {
   const now = deps.now ?? Date.now;
 
   return async (job, ctx): Promise<JobOutcome> => {
@@ -97,7 +67,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
     phase("authorized", `${actor} (${permission})`);
 
     const bodyHash = issueBodyHash(issue.title, issue.body);
-    const scratch = await deps.scratchDir({ repo: job.repo });
+    const scratch = await deps.workspace.scratch(job.repo);
 
     let classification;
     try {
@@ -155,29 +125,10 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
 
     if (classification.intent !== "question") {
       if (!repoConfig.ready.implement.enabled) return { status: "skipped", reason: "implement-disabled" };
-      return await runImplement(
-        {
-          config: deps.config,
-          github: deps.github,
-          writes: deps.writes,
-          runtime: deps.runtime,
-          provisionBase: (request) =>
-            deps.provisionBase({
-              ...request,
-              ...(repoConfig.localPath ? { localPath: repoConfig.localPath } : {}),
-              ...(repoConfig.remoteUrl ? { remoteUrl: repoConfig.remoteUrl } : {}),
-            }),
-          removeWorkspace: deps.removeWorkspace,
-          runTests: deps.runTests,
-          publisher: deps.publisher,
-          ...(deps.model ? { model: deps.model } : {}),
-          now,
-        },
-        { job, db, logger, issue, baseRef, phase },
-      );
+      return await runImplement(deps, { job, run: { db, logger, signal: ctx.signal }, issue, baseRef, phase });
     }
 
-    const workspace = await deps.provisionBase({ repo: job.repo, baseRef, jobId: job.id });
+    const workspace = await deps.workspace.base({ repo: job.repo, baseRef, jobId: job.id });
     phase("workspace-ready", `${workspace.path} @ ${baseRef} (${workspace.baseSha.slice(0, 7)})`);
 
     try {
@@ -255,7 +206,7 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       deps.runtime.forget(sessionId);
       return { status: "succeeded", reason: "answered", sessionId, directory: workspace.path };
     } finally {
-      await deps.removeWorkspace(workspace, logger).catch((error: unknown) => {
+      await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
         logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
       });
     }

@@ -4,7 +4,8 @@ import { validateConfig, type Config } from "../src/config.ts";
 import { budgetDay, recordBudgetUsage } from "../src/store/budget.ts";
 import { createGitHubClient } from "../src/github/client.ts";
 import { createWriteQueue } from "../src/github/writeQueue.ts";
-import { createReadyHandler, type ReadyJobDeps } from "../src/jobs/ready.ts";
+import type { WorkspaceProvider } from "../src/jobs/context.ts";
+import { createReadyHandler } from "../src/jobs/ready.ts";
 import { buildReplyComment, type Publisher } from "../src/jobs/publish.ts";
 import type { JobHandler, JobOutcome } from "../src/jobs/types.ts";
 import { createLogger } from "../src/log.ts";
@@ -18,7 +19,7 @@ import type { BaseWorkspace } from "../src/workspace/provision.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
 import { runGitOrThrow } from "../src/workspace/git.ts";
 import { provisionBaseWorkspace } from "../src/workspace/provision.ts";
-import { makeGitFixture, tempDbPath } from "./helpers.ts";
+import { fakeWorkspace, makeGitFixture, tempDbPath } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const ISSUE = 11;
@@ -210,7 +211,7 @@ async function runReady(
     payload?: Record<string, unknown>;
     seedSpendUsd?: number;
     /** 对 git fixture 使用真实的工作树 provisioner。 */
-    provisionBase?: ReadyJobDeps["provisionBase"];
+    provisionBase?: WorkspaceProvider["base"];
   } = {},
 ): Promise<{ outcome: JobOutcome; db: ReturnType<typeof openDatabase> }> {
   const db = openDatabase(tempDbPath());
@@ -247,25 +248,30 @@ async function runReady(
     github: makeGithub(),
     writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
     runtime: makeRuntime(),
-    scratchDir: async ({ repo }) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
-    provisionBase: options.provisionBase ?? (async ({ repo, baseRef, jobId, createBranch }) => {
-      const path = `/tmp/ghw-test-worktrees/${repo.replace("/", "__")}/${jobId}`;
-      state.provisioned.push(`${path}@${baseRef}${createBranch ? `#${createBranch}` : ""}`);
-      return {
-        path,
-        sourceRepo: "/tmp/ghw-test-repo",
-        baseSha: "base0000000",
-        branch: createBranch ?? null,
-      } satisfies BaseWorkspace;
-    }),
-    runTests: async ({ command, cwd }) => {
-      state.tests.push(`${command}@${cwd}`);
-      return { command, exitCode: 0, durationMs: 5, outputTail: "ok", timedOut: false };
-    },
     publisher: makePublisher(),
-    removeWorkspace: async (workspace) => {
-      state.removed.push(workspace.path);
-    },
+    gitToken: "unused",
+    workspace: fakeWorkspace({
+      scratch: async (repo) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
+      base:
+        options.provisionBase ??
+        (async ({ repo, baseRef, jobId, createBranch }) => {
+          const path = `/tmp/ghw-test-worktrees/${repo.replace("/", "__")}/${jobId}`;
+          state.provisioned.push(`${path}@${baseRef}${createBranch ? `#${createBranch}` : ""}`);
+          return {
+            path,
+            sourceRepo: "/tmp/ghw-test-repo",
+            baseSha: "base0000000",
+            branch: createBranch ?? null,
+          } satisfies BaseWorkspace;
+        }),
+      runTests: async ({ command, cwd }) => {
+        state.tests.push(`${command}@${cwd}`);
+        return { command, exitCode: 0, durationMs: 5, outputTail: "ok", timedOut: false };
+      },
+      remove: async (workspace) => {
+        state.removed.push(workspace.path);
+      },
+    }),
   });
 
   let captured: JobOutcome | null = null;

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { validateConfig, type Config } from "../src/config.ts";
 import { createGitHubClient } from "../src/github/client.ts";
 import { createWriteQueue } from "../src/github/writeQueue.ts";
-import { buildReviewBody, createReviewHandler, type ProvisionRequest } from "../src/jobs/review.ts";
+import { buildReviewBody, createReviewHandler } from "../src/jobs/review.ts";
 import type { JobOutcome } from "../src/jobs/types.ts";
 import { createLogger } from "../src/log.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
@@ -11,8 +11,7 @@ import { openDatabase, listJobEvents } from "../src/store/db.ts";
 import { getJob, handleDelivery } from "../src/store/jobs.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
 import type { JobHandler } from "../src/jobs/types.ts";
-import type { Workspace } from "../src/workspace/provision.ts";
-import { tempDbPath } from "./helpers.ts";
+import { fakeWorkspace, tempDbPath } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
 const HEAD_SHA = "abc123";
@@ -200,10 +199,10 @@ async function runJobWithDatabase(
     github: makeGithub(),
     writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
     runtime: makeRuntime(),
-    worktreesRoot: "/tmp/ghw-test-worktrees",
     gitToken: "fake-token",
-    provision: async (request: ProvisionRequest): Promise<Workspace> =>
-      ({
+    publisher: {} as never,
+    workspace: fakeWorkspace({
+      review: async (request) => ({
         path: `/tmp/ghw-test-worktrees/${request.jobId}`,
         sourceRepo: "/tmp/ghw-test-repo",
         baseSha: "base000",
@@ -212,10 +211,11 @@ async function runJobWithDatabase(
         changedFilesPath: "/tmp/ghw-test-worktrees/job-1/.ghw/changed-files.txt",
         diffLines: 7,
         truncated: false,
-      }) satisfies Workspace,
-    remove: async (workspace) => {
-      fakesState.fakes.workspacesRemoved.push(workspace.path);
-    },
+      }),
+      remove: async (workspace) => {
+        fakesState.fakes.workspacesRemoved.push(workspace.path);
+      },
+    }),
   });
 
   // 走真实的 worker loop，让测试同时覆盖 claim -> handler -> finishJob。

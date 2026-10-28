@@ -7,26 +7,13 @@ import { Plugin } from "@opencode/plugin";
 import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../config.ts";
 import { createGitHubClient } from "../github/client.ts";
 import { createWriteQueue } from "../github/writeQueue.ts";
-import { createReviewHandler } from "../jobs/review.ts";
-import { createPublisher } from "../jobs/publish.ts";
-import { createReadyHandler } from "../jobs/ready.ts";
-import { createTriageHandler } from "../jobs/triage.ts";
-import type { JobHandler } from "../jobs/types.ts";
 import { createLogFileSink, resolveLogPath, type LogFileSink } from "../log-file.ts";
 import { createLogger } from "../log.ts";
 import type { BotSessionRuntime } from "../session/runtime.ts";
 import { createTextCollector } from "../session/text-collector.ts";
 import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../state.ts";
 import { openDatabase } from "../store/db.ts";
-import { prepareScratchDir, scratchPath } from "../workspace/scratch.ts";
-import { runTestCommand, scrubbedEnvironment } from "../workspace/test-run.ts";
-import { pushBranch } from "../workspace/push.ts";
-import {
-  provisionBaseWorkspace,
-  provisionWorkspace,
-  remoteUrlFor,
-  removeWorkspace,
-} from "../workspace/provision.ts";
+import { createHandlers } from "../jobs/handlers.ts";
 import { createForwardChannel } from "./forward-channel.ts";
 import { createGuard, type Guard } from "./guard.ts";
 import { guardFor, registerGuard, unregisterGuard } from "./guard-registry.ts";
@@ -162,83 +149,18 @@ export default Plugin.define({
     await guard.register();
     registerGuard(directory, guard);
 
-    // 发布是唯一写分支和 PR 的代码；push 路径从这里注入，好让 workspace 层继续掌管
-    // "ref 与 worktree 住在哪里"。
-    const publisher = createPublisher({
+    const denyEnv = [config.github.tokenEnv, config.listen.secretEnv];
+    const { handlers } = createHandlers({
       config,
       github,
       writes,
+      runtime,
       logger,
-      push: ({ repo, branch }) => {
-        const repoConfig = config.repos[repo];
-        return pushBranch({
-          repo,
-          branch,
-          remoteUrl: remoteUrlFor({ repo, ...(repoConfig?.remoteUrl ? { remoteUrl: repoConfig.remoteUrl } : {}) }),
-          token,
-          worktreesRoot,
-          ...(repoConfig?.localPath ? { localPath: repoConfig.localPath } : {}),
-          logger,
-        });
-      },
+      token,
+      worktreesRoot,
+      scratchRoot,
+      denyEnv,
     });
-
-    const handlers: Record<string, JobHandler> = {
-      review: createReviewHandler({
-        config,
-        github,
-        writes,
-        runtime,
-        worktreesRoot,
-        gitToken: token,
-        provision: (request) =>
-          provisionWorkspace({
-            ...request,
-            worktreesRoot,
-            maxDiffLines: config.repos[request.repo]?.review.maxDiffLines ?? 4000,
-            logger,
-          }),
-        remove: (workspace, removeLogger) => removeWorkspace(workspace, removeLogger),
-      }),
-      ready: createReadyHandler({
-        config,
-        github,
-        writes,
-        runtime,
-        scratchDir: ({ repo }) =>
-          prepareScratchDir(scratchPath(scratchRoot, repo), `Scratch directory for opencode-github-webhook triage sessions of ${repo}.`),
-        provisionBase: ({ repo, baseRef, jobId, createBranch, localPath, remoteUrl }) =>
-          provisionBaseWorkspace({
-            repo,
-            baseRef,
-            jobId,
-            ...(createBranch ? { createBranch } : {}),
-            ...(localPath ? { localPath } : {}),
-            ...(remoteUrl ? { remoteUrl } : {}),
-            token,
-            worktreesRoot,
-            logger,
-          }),
-        // 测试命令跑的是仓库自己的代码，所以不能让它看到 daemon 的凭证。
-        runTests: ({ command, cwd }) =>
-          runTestCommand({
-            command,
-            cwd,
-            env: scrubbedEnvironment(process.env, { deny: [config.github.tokenEnv, config.listen.secretEnv] }),
-            logger,
-          }),
-        removeWorkspace: (workspace, cleanupLogger) => removeWorkspace(workspace, cleanupLogger),
-        publisher,
-      }),
-      triage: createTriageHandler({
-        config,
-        github,
-        writes,
-        runtime,
-        scratchDir: ({ repo }) =>
-          prepareScratchDir(scratchPath(scratchRoot, repo), `Scratch directory for opencode-github-webhook triage sessions of ${repo}.`),
-      }),
-    };
 
     const receiver = createReceiver({ config, db, logger, secret });
     const loop = createWorkerLoop({ config, db, logger, handlers });

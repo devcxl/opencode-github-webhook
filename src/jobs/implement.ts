@@ -1,48 +1,19 @@
 // W3 implement 流程：在隔离 worktree 里让 agent 改代码，由工具判定 commit 数与测试结果，
 // 再交给 publisher 推 branch、开草稿 PR。这里本身不直接调 GitHub。
-import type { Database } from "bun:sqlite";
-import type { Config } from "../config.ts";
-import type { GitHubClient } from "../github/client.ts";
 import type { IssueInfo } from "../github/issues.ts";
-import type { WriteQueue } from "../github/writeQueue.ts";
-import type { Logger } from "../log.ts";
 import { implementResult, type ImplementResult } from "../output/schema.ts";
 import { buildImplementPrompt, IMPLEMENT_RETRY_PROMPT } from "../prompt/implement.ts";
-import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import type { Job } from "../store/jobs.ts";
 import { commitWorktreeChanges, inspectWorktree } from "../workspace/branch.ts";
-import type { BaseWorkspace } from "../workspace/provision.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
 import { handleContractFailure } from "./budget-notice.ts";
-import type { Publisher } from "./publish.ts";
+import type { JobDeps, JobRunContext } from "./context.ts";
 import { budgetLimits, runContractSession } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
 
-export interface ImplementDeps {
-  config: Config;
-  github: GitHubClient;
-  writes: WriteQueue;
-  runtime: BotSessionRuntime;
-  /** 位于 base 顶端的 worktree，带一条为本 issue 新建的 branch。 */
-  provisionBase: (request: {
-    repo: string;
-    baseRef: string;
-    jobId: string;
-    createBranch: string;
-  }) => Promise<BaseWorkspace>;
-  removeWorkspace: (workspace: BaseWorkspace, logger: Logger) => Promise<void>;
-  /** 运行仓库配置的测试命令；脱敏环境由宿主提供。 */
-  runTests: (input: { command: string; cwd: string }) => Promise<TestRunResult>;
-  /** 这条流程对 GitHub 说的所有话：ack 评论、结果说明、草稿 PR。 */
-  publisher: Publisher;
-  model?: ModelRef;
-  now?: () => number;
-}
-
 export interface ImplementRequest {
   job: Job;
-  db: Database;
-  logger: Logger;
+  run: JobRunContext;
   issue: IssueInfo;
   baseRef: string;
   phase: (kind: string, detail?: string) => void;
@@ -59,8 +30,9 @@ export function implementBranchName(issueNumber: number): string {
  * 分工（ADR 0002）：agent 负责改代码并 commit；关于结果的真相由工具判定——有几个 commit、
  * 配置的测试命令是否通过——之后（见 #16）再推 branch、开草稿 PR。这里不与 GitHub 通信。
  */
-export async function runImplement(deps: ImplementDeps, request: ImplementRequest): Promise<JobOutcome> {
-  const { job, db, logger, issue, baseRef, phase } = request;
+export async function runImplement(deps: JobDeps, request: ImplementRequest): Promise<JobOutcome> {
+  const { job, run, issue, baseRef, phase } = request;
+  const { db, logger } = run;
   const now = deps.now ?? Date.now;
   const repoConfig = deps.config.repos[job.repo];
   const branch = implementBranchName(issue.number);
@@ -77,7 +49,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     phase("ack", posted ? "posted" : "not posted");
   }
 
-  const workspace = await deps.provisionBase({ repo: job.repo, baseRef, jobId: job.id, createBranch: branch });
+  const workspace = await deps.workspace.base({ repo: job.repo, baseRef, jobId: job.id, createBranch: branch });
   phase("workspace-ready", `${workspace.path} on ${branch} @ ${workspace.baseSha.slice(0, 7)}`);
 
   try {
@@ -154,7 +126,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     const testCommand = repoConfig?.testCommand;
     let tests: TestRunResult | null = null;
     if (testCommand) {
-      tests = await deps.runTests({ command: testCommand, cwd: workspace.path });
+      tests = await deps.workspace.runTests({ command: testCommand, cwd: workspace.path });
       phase(
         "tests",
         `${testCommand} → exit ${tests.exitCode} in ${tests.durationMs}ms${tests.timedOut ? " (timed out)" : ""}`,
@@ -220,7 +192,7 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
       branch,
     };
   } finally {
-    await deps.removeWorkspace(workspace, logger).catch((error: unknown) => {
+    await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
       logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
     });
   }
