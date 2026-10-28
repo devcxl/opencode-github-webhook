@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 
 /**
- * 一件工作的业务身份：所有构造点必须逐字节一致的 dedupe key（design §9.2）。webhook router 与
- * reconcile planner 都会构造这些 key，落库的行又依赖其精确格式——只保留一份实现，两条路径才不会走偏。
- * 格式由 `test/dedupe-keys.test.ts` 的黄金字符串测试钉死。
+ * 一件工作的业务身份：dedupe key（design §9.2）。落库的行与唯一索引都依赖其精确格式，
+ * 所以只有这一份实现；格式变了就是持久化契约变了。
  */
 
 /** 标识"同一份 issue 内容"：编辑正文会产出新 job，重放同一条投递则不会。 */

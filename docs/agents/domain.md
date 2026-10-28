@@ -22,7 +22,7 @@ If any of these files do not exist, **proceed silently**. Don't flag their absen
 └── src/
 ```
 
-There is no `CONTEXT.md` yet. Until one exists, **the domain vocabulary source is `docs/design.md`**: it defines delivery, job, worktree, session, agent, receiver, worker, reconcile, guardrail, output contract, dry run, and the `ready` label semantics. Use those terms in issue titles, test names and proposals instead of inventing synonyms.
+There is no `CONTEXT.md` yet. Until one exists, **the domain vocabulary source is `docs/design.md`**: it defines delivery, job, worktree, session, agent, receiver, worker, guardrail, output contract, dry run, and the `ready` label semantics. Use those terms in issue titles, test names and proposals instead of inventing synonyms.
 
 ## Use the glossary's vocabulary
 

@@ -51,7 +51,7 @@ function noticeText(input: BudgetNotice): string {
       "",
       `- 已消耗 ${describe(input.spend)}`,
       `- 任务类型：\`${input.kind}\`；会话已被中断，没有产生任何写操作`,
-      "- 需要继续的话：调高 `limits.perJobUsd` / `limits.perJobTokens` 后重新打 `ready` 标签（或等对账补上）",
+      "- 需要继续的话：调高 `limits.perJobUsd` / `limits.perJobTokens` 后重新打 `ready` 标签",
     ].join("\n");
   }
 

@@ -1,6 +1,6 @@
 /**
  * 插件装配层：每个 location 的 setup 在此读配置、解析凭证；第一个 location 负责搭起 daemon
- * （数据库、worker 泵、HTTP 入口、对账、转发通道、控制面 RPC），其余 location 只注册本地的 guard。
+ * （数据库、worker 泵、HTTP 入口、转发通道、控制面 RPC），其余 location 只注册本地的 guard。
  */
 import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
@@ -32,7 +32,6 @@ import { createGuard, type Guard } from "./guard.ts";
 import { guardFor, registerGuard, unregisterGuard } from "./guard-registry.ts";
 import { processState } from "./process-state.ts";
 import { createWorkerLoop } from "./loop.ts";
-import { createReconciler } from "./reconcile.ts";
 import { createReceiver } from "./receiver.ts";
 import { registerControlPlane } from "./rpc.ts";
 import { createSessionRuntime, type PluginSessionContext } from "./session-runtime.ts";
@@ -243,23 +242,12 @@ export default Plugin.define({
 
     const receiver = createReceiver({ config, db, logger, secret });
     const loop = createWorkerLoop({ config, db, logger, handlers });
-    // reconcile 管的是"我们漏了什么"：加载时跑一次，之后按定时器跑；它只把本进程有 handler
-    // 的那些 kind 排进队列。
-    const reconciler = createReconciler({
-      config,
-      db,
-      logger,
-      github,
-      availableKinds: Object.keys(handlers),
-      isPaused: () => loop.paused,
-    });
     // 第二条入口（ADR 0004）：插件自己持有事件流，于是实时 delivery 既不需要外部转发器，
     // 也不需要上面那个监听端口。
     const channel = createForwardChannel({ config, db, logger, github, secret, token });
 
     receiver.start();
     loop.start();
-    reconciler.start();
     channel.start();
 
     const control = await registerControlPlane({
@@ -282,7 +270,6 @@ export default Plugin.define({
       listener: config.listen.enabled ? (receiver.port ?? "unbound") : "disabled",
       repos: Object.keys(config.repos),
       handlers: Object.keys(handlers),
-      reconcile: config.reconcile,
       forward: config.forward,
       channel: channel.status(),
       guard: guard.stats(),
@@ -292,7 +279,6 @@ export default Plugin.define({
       events.abort();
       await guard?.dispose();
       unregisterGuard(directory);
-      reconciler.stop();
       await channel.stop();
       if (control) await control.dispose();
       await loop.stop();

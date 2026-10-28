@@ -35,7 +35,7 @@
 | C2 | 但**插件进程可以自开监听**并完整做签名校验：`Bun.serve` 可用，能读原始 body 与 `X-Hub-Signature-256`，以官方测试向量跑通 HMAC-SHA256；运行时为 **Bun 1.4.2**（`bun:sqlite`、`WebSocket`、`process.env` 均可用） | E-1 / E-3 / E-5 |
 | C3 | 端口争用语义：`Bun.serve` 抛**可捕获**的 `Error: Failed to start server. Is port N in use?`；占用者退出后周期重试可成功；插件 cleanup 里 `stop(true)` 会归还端口 | E-4 |
 | C4 | **插件按 location 懒加载**，触发点是"该 location 被使用"：`GET /api/plugin`、`GET /api/agent` 这类查询会触发；**建会话本身不触发**（8s 内无 `setup`）；**发 prompt 会触发**（实测 `setup` 完成后 54ms 就评估了该 prompt 的 hook）。加载耗时：查询后 ~200ms module 评估 + ~210ms `setup`（热态曾见 405ms） | E-2 / E-6 |
-| C5 | ⇒ 插件**不能**保证"永远在线"的入口；空缺由**对账**补偿（§9） | C4 + C6 |
+| C5 | ⇒ 插件**不能**保证"永远在线"的入口；空缺原本由对账补偿，现已删除该补偿（§9.4，接受漏事件） | C4 + C6 |
 | C6 | GitHub 要求 **10 秒内 2XX**，超时即失败、**不自动重投**；重投时 `X-GitHub-Delivery` 不变 | 调研 §C3 |
 | C7 | `gh webhook forward` 把事件**原样** POST 到 `--url`（原始头 + 原始 body），并把本地响应码回传 GitHub | 调研 §B3 |
 | C8 | 插件**不能新建 agent**（`AgentEditor` 无 `add`）⇒ agent 由 `opencode.json` 声明，插件只做加固 | 调研 §A2 + 实测 |
@@ -67,7 +67,6 @@
 │   │                 HMAC 校验 → 头校验 → 幂等落库 → 202                       │
 │   │                 bind-or-skip：端口被其它实例占住就跳过 + 周期重试（C3）      │
 │   ├── loop          队列消费（并发 1，按目标单飞）：领取 → 执行 → 收尾            │
-│   ├── reconcile     对账：补齐"入口不在线"期间漏掉的事件（C5）                   │
 │   ├── guard         护栏：agent 加固 / 工具白名单 / 敏感读拦截（C8–C10）         │
 │   └── rpc           控制面：status / pause / resume / retry / dry-run         │
 │                                                                             │
@@ -82,7 +81,7 @@
 **一个进程、一个状态 owner；入口可以有两条。**（监听器与转发通道并存或只留其一，ADR 0004） job 逻辑（`core/`）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 里（§3）。
 
 > 实测补充（M4）：opencode **按 location 各调一次 `setup`，且每个实例有独立的模块注册表**（模块级变量不共享）。
-> 因此"进程级资源"（监听器、worker loop、对账器、控制面）锚在 `globalThis`（`src/host/process-state.ts`），
+> 因此"进程级资源"（监听器、worker loop、转发通道、控制面）锚在 `globalThis`（`src/host/process-state.ts`），
 > 只有第一个 location 建宿主；**护栏钩子则每个 location 各自注册**（钩子只在注册它的 location 生效）。
 
 ### 2.1 取舍：为什么用插件宿主，以及什么时候该换成 daemon
@@ -94,14 +93,14 @@
 | 进程数 | 1 | 2 |
 | 调用 opencode | 进程内 `ctx.session.*`，无服务发现、无 Basic Auth | `@opencode/client` + `service.json` + Basic Auth |
 | 身份与凭证 | 个人 PAT（env 可见，E-5） | 同左（可隔离在 daemon） |
-| 入口在线时间 | 由 location 激活决定（C4）→ 用**对账**补偿 | 7×24 |
+| 入口在线时间 | 由 location 激活决定（C4）→ 漏事件靠人工重放/`retry` | 7×24 |
 | 凭证隔离 | 与 agent 同进程（C10 无法按 agent 剥离 env） | 进程级硬边界 |
 | 故障耦合 | 我们的 bug 与你的 TUI 同进程 | 隔离 |
 | 部署 | 随 opencode 起 | 可服务化 |
 
 **如实记录代价（不粉饰）**
 
-1. **入口不是 7×24**：opencode 没起、或起了但没有任何客户端 attach 过任何 location 时，`/webhook` 不存在（C4）。后果：那段时间的事件不会实时处理；**由启动/周期对账补齐**（§9.4）——实时性换简单性。
+1. **入口不是 7×24**：opencode 没起、或起了但没有任何客户端 attach 过任何 location 时，`/webhook` 不存在（C4）。后果：那段时间的事件**不会**被处理（对账已于 #58 删除）。代价是漏事件，换来的是一整条读取链路（411 行 src + 344 行测试）的消失。
 2. **凭证与 agent 同进程**：token 在 opencode 进程 env 里（E-5 证实插件可见 env），而 C10 说明无法按 agent 剥离 ⇒ 只能靠"无 webfetch + 工具白名单 + 命令模式拦截"（§8.2）压低风险。建议用 **fine-grained PAT 且只授权目标仓库**，把最坏情况限定在"这几个仓库的写权限"。
 3. **评审以你本人身份发出**：无法区分人工评审与 bot 评审（只能靠 body 标记），且无法 approve/request-changes 自己的 PR（C12）。
 4. 插件实例是**每 location 一个**（§9.1）：监听端口需要 bind-or-skip（C3），队列领取必须原子（§4）。
@@ -117,7 +116,7 @@
 | 上下文 | 拥有的不变量 | 模块 |
 | --- | --- | --- |
 | **Ingestion** | 只有通过签名+准入的投递能进系统；同一 `X-GitHub-Delivery` 只生效一次 | `host/delivery.ts`（两条入口共用）+ `host/receiver.ts`、`host/forward-channel.ts` |
-| **Orchestration** | 状态机合法；同一目标单飞；并发与预算上限；失败可重放；僵尸任务可恢复 | `store/*`、`host/loop.ts`、`host/reconcile.ts`、`core/router/*` |
+| **Orchestration** | 状态机合法；同一目标单飞；并发与预算上限；失败可重放；僵尸任务可恢复 | `store/*`、`host/loop.ts`、`core/router/*` |
 | **Workspace** | 每任务一个隔离工作树，绝不触碰用户主工作区；结束即回收 | `core/workspace/*` |
 | **Agent Execution** | 提示词契约固定；输出必须过 schema；**不持有凭证** | `core/session/*`、`core/prompt/*`、`core/output/*` |
 | **Publication** | 只允许白名单动作；串行+限流；写回带幂等标记；**永不 merge** | `core/github/*` |
@@ -130,12 +129,11 @@
 ```
 src/
   host/                        # 唯一与宿主耦合的一层；core/ 不感知自己跑在哪
-    plugin.ts                  # Plugin.define：装配入口 + loop + reconcile + guard + channel + rpc；返回 cleanup
+    plugin.ts                  # Plugin.define：装配入口 + loop + guard + channel + rpc；返回 cleanup
     delivery.ts                # 投递→任务的唯一实现（验签/准入/路由/幂等），两条入口共用
     receiver.ts                # HTTP 入口：Bun.serve /webhook /healthz；bind-or-skip + 周期重试
     forward-channel.ts         # 转发通道：自建 dev webhook + WebSocket 事件流 + 回执（ADR 0004）
     loop.ts                    # 队列消费：原子领取、单飞、超时、启动恢复
-    reconcile.ts               # 对账（宿主定时器：加载时 + 周期）
     guard.ts                   # 护栏挂点：agent.transform / context / execute.before / permission.evaluate
     guard-registry.ts          # 各 location 护栏统计的聚合（控制面读它）
     process-state.ts           # 进程级单例（宿主、护栏注册表）；模块状态按实例隔离，靠 globalThis 统一
@@ -145,14 +143,13 @@ src/
     config.ts                  # 载入 + 校验（fail-fast，未知键报错）+ 默认值
     policy/tools.ts            # 护栏策略表（白名单/敏感路径/命令黑名单/会话权限）
     router/route.ts            # 纯路由：事件+动作 → 任务种类与幂等键
-    reconcile/plan.ts          # 纯规划器：快照 → 该入队的请求 + 每条跳过理由
     jobs/                      # 任务实现：session-run（契约会话）/ review / triage / classify / ready / implement / publish
     workspace/                 # git 供给/回收、分支、推送、测试命令、scratch
     session/                   # 运行时契约（types）与文本收集器
-    github/                    # client（重试/限流）、writeQueue、diff、issues/pulls、reconcile 抓取
+    github/                    # client（重试/限流）、writeQueue、diff、issues/pulls
     prompt/                    # 各链路的提示词与不可信内容包裹
     output/                    # 输出契约 schema + 解析（围栏/括号扫描）
-    store/                     # bun:sqlite：db / jobs / budget / issueState / syncState
+    store/                     # bun:sqlite：db / jobs / budget / issueState
     signature.ts  log.ts  state.ts
 docs/  adr/  guides/  research/  agents/
 test/                          # bun test：签名向量、路由表、投递接缝、输出解析、通道（真 WS）、护栏、任务链路
@@ -281,7 +278,6 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
 | 5 | `issues` | `edited` | `body_hash` 变化 | triage（重跑） |
 | 6 | `issue_comment` | `created` | 非自身评论；`issue.pull_request` 存在与否分流；仅当含显式命令或 @mention | PR → review 追问；issue → reply |
 | 7 | 其它 | — | — | `none`（记 `outcome:"ignored"`，用来解释"为什么没反应"） |
-| 补 | （对账） | — | 未 review 的 open PR / 带 `ready` 但在场无对应 job 的 issue | 与 1/3 同（§9.4） |
 
 **过滤器**（任一命中即 `skipped`，落库带 reason）：`sender.type == "Bot"` 或 login ∈ `ignore_logins`（含自身）；repo 不在白名单；draft；fork PR 且 `allowForks=false`；业务幂等键重复；标签已在场；`changed_files`/diff 行数超闸门。
 
@@ -407,7 +403,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 | 注入让 agent 写出恶意代码 | OWASP 原文："unclear if there are fool-proof methods" | 产物是 draft PR + **不自动 merge**；body 标注来源 |
 | 评审身份与你本人相同 | 无法从 GitHub 侧区分人工/bot | body 标记；单用户场景的自觉取舍 |
 | GitHub 写接口无幂等键 | 崩溃窗口内可能重复一条评论 | body 标记 + 提交前查重；窗口极小，记录在案 |
-| 入口非 7×24（C4/C5） | opencode 未运行/无客户端 attach 期间的事件不实时 | 启动 + 周期**对账**（§9.4）；漏掉的会被补上 |
+| 入口非 7×24（C4/C5） | opencode 未运行/无客户端 attach 期间的事件不处理 | **已接受**：靠 GitHub Redeliver 或 RPC `retry` 人工补（§9.4） |
 | review 质量波动 | 模型固有 | `minSeverity` 过滤、行数/文件数闸门、`dryRun` 先人工比对 |
 
 ---
@@ -421,7 +417,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - **端口重试退避**：bind-or-skip 的重试间隔从 1.5s 指数退避到 60s 上限，避免大量实例长期空转轮询（E-6 观察到实例常驻）。
 - **护栏激活闸门**（§5.2）：创建会话后，对该 location 查询 `GET /api/plugin?location[directory]=<wt>` 直到本插件 active 再 prompt。C16 表明首次 prompt 本身也会触发加载、且 hook 在注册后求值，但闸门把"护栏已就位"从**观测到的行为**变成**确定性前置条件**，代价约 0.4s/新目录。fail-closed。
 - **卸载/清理**：`setup` 返回的 cleanup 负责 `clearInterval` + `srv.stop(true)` + 关闭 DB + 中断本实例正在等待的 session。**排队/运行中的任务保留在 SQLite 里**，由下次加载的实例继续（§9.3）。
-- **队列领取**：单条原子 `UPDATE … RETURNING`（§4），多实例并发领取安全；`reconcile` 与写队列幂等，多实例重复执行无害（有标记兜底）。
+- **队列领取**：单条原子 `UPDATE … RETURNING`（§4），多实例并发领取安全；写队列幂等，多实例重复执行无害（有标记兜底）。
 
 ### 9.2 幂等三层
 
@@ -436,22 +432,21 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - 重试：GET 3 次指数退避 + 抖动；POST 仅在"查重证明未发生"时重试；429/403 按 `retry-after` 退避；**不做无界重试**。job 级 `limits.maxAttempts`（默认 2）：`expired`（会话超时，多为 provider 抖动）在未达上限前**重新入队一次**，其余终态不重试（M2 实测到一次 5 分钟零 token 的 provider 挂起）。
 - 崩溃/卸载恢复：加载时把 `running` 且超期的任务改回 `queued`（attempts 未超限）或 `failed`；孤儿 worktree 清理（`git worktree prune` + 过期目录删除）；若 `session_id` 对应的会话已结束，直接进入解析与写回（幂等标记兜底）。
 
-### 9.4 对账（补 C5 的空缺）
+### 9.4 对账（已删除，见 #58）
 
-- 加载时 + 每 `reconcile.intervalMs`（默认 15min）执行一次，每仓库 2 个 GET（open PR 列表 + 带 `ready` 标签的 issue 列表）；
-  对"需要入队但还没有任何任务"的 ready issue 才会再各发 1 个 timeline GET（上限 5 个/周期）去解析**是谁打的标签**。
-- 纯规划器决策（`planReconciliation`）：入队 + 跳过都要给出理由，dry run 只打印 `planned`（真机可见 `review#1 (unreviewed-head:…)`、`#19 (draft)`、`ready#3 (ready-label-by:devcxl)`）。
-- **"已有任务"包含终态**：`queued/running/succeeded/failed/expired/skipped` 都算已处理（跳过理由带状态，如 `job-succeeded`、`job-failed`）。原因：终态也重排会让每个周期都重试同一件注定失败的活，形成无人监管的花钱回环；失败件由操作者用 RPC `retry` 或改动 issue 正文（内容 hash 变化）后重来。
-- **无人打标签的 ready 不给入队**：timeline 找不到打标签者时跳过并记 `no-label-actor`——授权令牌必须能追溯到人，对账不能凭"标签还在"就开工。
-- 僵尸任务（`running` 超期）由每次对账顺带执行 `recoverStaleRunning`（幂等）。
-- 限流友好：每个 repo 每次对账只发 2–4 个 GET（`?state=open&per_page=50`）；`dryRun` 下只打印将要入队的清单。（原先的 `sync_state` 水位表只有写、没有任何读者，已删除，见 #58。）
-- **这是"入口非 7×24"的补偿手段，也是重启后自动续上的机制**——设计上把它当成一等公民，而不是兜底补丁。
+**现状**：没有周期对账。事件只从两条实时入口（HTTP 监听器、转发通道）进来；入口不在线期间发生的事件不会补处理。`recoverStaleRunning`（僵尸 `running` 回收）仍在每次启动时执行，它是自愈而非补事件。
+
+**为什么曾经有它**：C4/C5 —— 插件按 location 懒加载，入口不是 7×24，而 GitHub 从不重投。对账当时是这条空缺的唯一补偿，也是 triage 唯一没有实时事件时的兜底。
+
+**为什么删掉**：转发通道（ADR 0004）落地后它成了第二条实时路径之外的第三套读取逻辑——`core/github/reconcile.ts` + `core/reconcile/plan.ts` + `host/reconcile.ts` 共 411 行，外加 344 行测试与两张只为它写过的表（`sync_state`）。用户明确表示可以接受漏事件，改用 RPC `retry` 人工补。
+
+**恢复条件**：如果重新需要"重启后自动续上"，正确的做法不是复原旧的三段式，而是保留一个纯规划器（`快照 → 请求`）与一次启动时调用，不引入定时器与水位表。
 
 ### 9.6 转发通道（实现契约 + 实测运维事实）
 
 **实现**（ADR 0004；票据 M5-01…M5-07）：插件自己持有转发通道——按仓库创建 dev webhook、拨 `ws_url`、把每条投递交给与 HTTP 入口**同一个**投递函数，并把我们的状态码作为回执写回。
 
-- **生命周期**：启动先**清扫**本仓库内所有 `config.url` 指向 `webhook-forwarder.github.com` 的 hook（含人工 `gh webhook forward` 留下的）→ 创建（`active:false`）→ 拨号（`Authorization: <token>`）→ **连接建立后**才 `PATCH active:true`（先连后激活，否则窗口内的事件会丢）→ 退出时删除自己的 hook。**不做复用**（`ws_url` 只出现在 create 响应里，崩溃后拿不到），因此不需要额外状态表；重启期间有数秒窗口，缺口由对账兜底。
+- **生命周期**：启动先**清扫**本仓库内所有 `config.url` 指向 `webhook-forwarder.github.com` 的 hook（含人工 `gh webhook forward` 留下的）→ 创建（`active:false`）→ 拨号（`Authorization: <token>`）→ **连接建立后**才 `PATCH active:true`（先连后激活，否则窗口内的事件会丢）→ 退出时删除自己的 hook。**不做复用**（`ws_url` 只出现在 create 响应里，崩溃后拿不到），因此不需要额外状态表；重启期间有数秒窗口，缺口不补（§9.4）。
 - **投递语义与 HTTP 入口完全一致**（两者共用 `createDeliveryHandler`）：同一个 `listen.secret` 验签、`hookIdAllowlist` 把插件自己的 hook id 视作已知、路由与幂等键相同 ⇒ 两条入口重复收到同一条投递只算一次（真机验证）。
 - **韧性**：非 1000 断开按指数退避重连（5s 起、上限 60s），只重拨同一个 hook 不重建；1000 干净关闭则停止；建 hook 返回 403（预览能力不可用 / token 缺 webhook 写权限）⇒ 该仓库 `unavailable` 并停止重试，其余功能不受影响。
 - **`dryRun: true` ⇒ 不创建 hook**（"完全无写入"包括不在仓库里留 hook）。`forward.enabled` 默认 true；与监听器可并存，也可只留其一（`listen.enabled:false` 时端口完全不绑）。
@@ -506,7 +501,6 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
               "rebindBaseMs": 1500, "rebindMaxMs": 60000 },
   "forward": { "enabled": true, "events": ["pull_request", "issues"] },
   "store":    { "dbPath": "~/.local/state/opencode-github-webhook/ghw.db" },
-  "reconcile": { "enabled": true, "intervalMs": 900000 },
   "repos": {
     "devcxl/xxxxxxxx": {
       "localPath": "/home/devcxl/Projects/xxxxxxxx",
@@ -560,7 +554,7 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
 
 | 职责 | 实现 | 依据 |
 | --- | --- | --- |
-| **启动宿主** | `setup` 里装配 listener + loop + reconcile，注册完成即尝试绑定端口；返回 cleanup（停 listener、清定时器、关 DB、中断本实例等待中的会话） | E-1/E-3/E-4 |
+| **启动宿主** | `setup` 里装配 listener + loop + guard + channel + rpc，注册完成即尝试绑定端口；返回 cleanup（停 listener、清定时器、关 DB、中断本实例等待中的会话） | E-1/E-3/E-4 |
 | **agent 加固** | `ctx.agent.transform(editor)`：对三个 id 强制 `hidden`、`system` 前缀、`permissions`；`editor.get(id)` 不存在则**报错提示补配置**（不静默） | C8 |
 | **工具白名单** | `ctx.session.hook("context", e => { const keep = ALLOW[e.agent]; for (const t of Object.keys(e.tools)) if (!keep.has(t)) delete e.tools[t] })`；并 push 一段不可信内容声明 | C9 |
 | **注入与敏感读拦截** | `ctx.tool.hook("execute.before", e => …)`：按 `e.agent` 判策略，敏感路径/命令直接 `throw`（fail closed） | C9 |
@@ -597,14 +591,14 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 
 | ADR | 决策 | 理由摘要 |
 | --- | --- | --- |
-| 0001 | **单进程、插件宿主**；`core/` 与宿主解耦，daemon 形态留作升级路径不做 | 用户前提：opencode 常驻、单用户、要评审意见；插件自开监听可行（E-1），代价用对账补偿（§2.1） |
+| 0001 | **单进程、插件宿主**；`core/` 与宿主解耦，daemon 形态留作升级路径不做 | 用户前提：opencode 常驻、单用户、要评审意见；插件自开监听可行（E-1）；漏事件代价已被用户接受（§2.1、§9.4） |
 | 0002 | 凭证只在写回层被读取；agent 只提议、代码执行 | OWASP LLM01 缓解项 4/5/6；输出只作 JSON 字段 |
 | 0003 | 每任务一个 git worktree，与用户主工作区完全隔离 | 最小爆炸半径；review 与 implement 共用供给路径 |
 | 0004 | 写回串行 + 幂等标记 + 动作白名单，**永不 merge** | C13 限流；GitHub 无写幂等键 |
 | 0005 | 输出走**长驻事件订阅**（`session.text.ended`），`wait` 只负责完成信号 | C11：插件内没有消息读取方法；durable 事件携带完整文本 |
 | 0006 | 个人 PAT + 固定 `COMMENT` 评审事件 | C12：自审不能 approve；用户明确接受只给意见（已决策） |
 | 0007 | `ready` 标签即授权令牌，不要 `/approve` 二次确认 | 只有 OWNER/MEMBER/COLLABORATOR 能打标签，等价人工在环（已决策） |
-| 0008 | **对账是一等公民**，不是兜底补丁 | 插件入口非 7×24（C4/C5）；也负责重启后自动续上 |
+| ~~0008~~ | ~~对账是一等公民~~ → **已撤销（#58）**：对账整条链路删除，接受漏事件 | 转发通道落地后它成了第三套读取逻辑，411 行 src + 344 行测试换来的补偿，用户判定不值 |
 | 0009 | 端口 bind-or-skip + 周期重试；队列领取用单条原子 UPDATE | 插件实例是每 location 一个（E-2/E-4） |
 | ~~0010~~ | ~~不复刻 `gh webhook forward` 的 WS 协议~~ → **已被 ADR 0004 修订（M5）**：复刻并自持该通道，代价与缓解见 ADR 0004 | 原理由：连的是 GitHub 内部未公开服务（C14） |
 | 0011 | 护栏分三层：会话 `permissions` + 全局 agent `permissions` 打底，hook 白名单加强；hook 层按 location 生效，由激活闸门保证就位 | E-6：hook 与 transform **按 location 隔离**（C15），护栏不能只靠 hook；首次 prompt 会触发加载（C16）但仍做成确定性前置 |
@@ -624,7 +618,6 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 | Q7 | ~~跨 location 的 hook / transform 作用域~~ | — | **已答（E-6）**：两者都**按 location 隔离**（C15）；首次 prompt 会触发实例加载，且 hook 在注册之后求值（C16）。**残留**：`context` 与 `execute.before` 的求值时机是否同样晚于加载，需在 M4 用一次真实模型请求确认 |
 | Q10 | 删除 worktree 目录后，该 location 的实例是否被释放（cleanup 是否触发）？若不释放，实例与重试定时器会随任务数累积 | 长期运行的内存与定时器占用 | 建会话 → prompt → 删目录，观察 `hook.log` 是否出现 `cleanup instance=<worktree>`。M2 已把 triage 的实例增长消除（按仓库稳定目录）；review/implement 仍是一任务一目录 |
 | Q8 | `ctx.session.context` 是否返回消息历史（作为事件通道的替代/兜底） | 输出取值的鲁棒性 | 对一个已完成会话调用它，看是否含 assistant 文本 |
-| Q9 | 对账的限流预算：每次对账的 GET 数量与间隔是否安全（C13） | 长期运行的稳定性 | 观察 `x-ratelimit-remaining` 与二次限流告警 |
 
 ---
 

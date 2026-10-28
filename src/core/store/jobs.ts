@@ -101,20 +101,6 @@ export function listJobs(db: Database, options: { limit?: number; status?: JobSt
   return rows.map(toJob);
 }
 
-/**
- * 每个 dedupe key 最新的那个 job，不看状态。reconcile 用它判断什么算"已经处理过"，
- * 而且必须包含失败：否则一个总是失败的 job 会在每个周期被反复入队。
- */
-export function listJobKeysWithStatus(db: Database): { dedupeKey: string; status: JobStatus }[] {
-  const rows = db
-    .query(
-      `select dedupe_key, status from jobs j
-       where created_at = (select max(created_at) from jobs where dedupe_key = j.dedupe_key)`,
-    )
-    .all() as { dedupe_key: string; status: string }[];
-  return rows.map((row) => ({ dedupeKey: row.dedupe_key, status: row.status as JobStatus }));
-}
-
 /** 队列深度：`queued` 状态的 job 数（接收端背压的判据，design §9.5）。 */
 export function countQueued(db: Database): number {
   const row = db.query("select count(*) as n from jobs where status = 'queued'").get() as { n: number };

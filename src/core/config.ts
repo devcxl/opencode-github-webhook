@@ -117,10 +117,6 @@ const schema = z.object({
       events: z.array(z.string().min(1)).min(1).default(["pull_request", "issues"]),
     })
     .prefault({}),
-  /** 周期对账：加载时跑一次，之后每 intervalMs 一次（design §9.4）。 */
-  reconcile: z
-    .object({ enabled: z.boolean().default(true), intervalMs: z.number().int().positive().default(900_000) })
-    .prefault({}),
   limits: z
     .object({
       /** 并发作业数；默认 1，串行是刻意的（design §9.3）。 */

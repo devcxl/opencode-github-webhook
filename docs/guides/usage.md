@@ -133,7 +133,6 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 | `listen.hookIdAllowlist` | `[]` | 只接受这些 hook id 的投递（空 = 不限） |
 | `store.dbPath` | `$XDG_STATE_HOME/opencode-github-webhook/ghw.db` | 队列库 |
 | `agents.review/triage/implement` | `gh-review` / `gh-triage` / `gh-implement` | agent id |
-| `reconcile.enabled` / `intervalMs` | `true` / `900000` | 对账开关与周期（分钟级） |
 | `limits.concurrency` | `1` | 同时运行的 job 数（1–4） |
 | `limits.queueMax` | `200` | 队列上限，满了新任务直接 `queue-full` 跳过 |
 | `limits.perJobUsd` / `limits.dailyUsd` | `1` / `10` | 成本闸门（美元） |
@@ -204,15 +203,21 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 - **幂等**：业务键 `ready:<repo>#<n>@<body_hash>`；改动 issue 正文会重新授权一次（新内容需要新授权）。
 - **绝不合并**：草稿 PR 之后的事由人来做。
 
-### 5.4 漏事件怎么办：对账
+### 5.4 漏事件怎么办：没有对账，靠人工补
 
-插件的接收器不总是开着的（需要该 location 的实例活跃），而 GitHub 不会重投。对账每 `reconcile.intervalMs`（默认 15 分钟）
-以及**每次加载时**问一句"哪些 open 的活还没有对应任务"：
+插件的实时入口（HTTP 监听器、转发通道）只在插件被加载且在线时存在，而 GitHub 不会重投。
+**本项目已不提供周期对账**（见 `docs/design.md` §9.4 与 issue #58）：入口不在线期间的事件不会自动补处理。
 
-- 每仓库 2 个 GET（open PR 列表 + 带 `ready` 标签的 issue 列表）；只有"确实要入队"的 ready issue 才会再各发 1 个 timeline GET（≤5/周期）解析打标签者。
-- **已经有过任务的一律不重排**（含 `failed`/`expired`/`skipped`），避免每个周期重试同一件注定失败的活、无人监管地烧钱。
-  失败件要重来：用 RPC `retry`，或改动 issue 正文（内容 hash 变化 → 新业务键）。
-- `dryRun: true` 时只打印计划（`planned` / `skipped` 及理由）。
+补处理的两条路径：
+
+- **RPC `retry`**：把 `failed` / `skipped` / `expired` 的 job 放回队列（尝试次数保留）。
+- **重放事件**：在 GitHub 的 Webhook → Recent Deliveries 里 Redeliver。同一条 delivery 重投会被
+  `deliveries.delivery_id` 主键认成 `duplicate`；想让它重新生效，得先改内容（`review` 换 head sha、
+  `triage`/`ready` 改 issue 正文），业务键变了才会成为新工作。
+
+### 5.5 刚启动时的事件缺口
+
+重启窗口内的事件会丢，这是已知且接受的代价（转发通道每次启动都要"清扫 + 重建" hook，中间有数秒空窗）。
 
 ## 6. 护栏（agent 能做什么）
 
@@ -255,7 +260,7 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 
 opencode **按 location（目录）各加载一次插件实例**，而且每个实例的模块状态不共享。本插件的约定：
 
-- **每进程一个宿主**（监听器、队列 worker、对账器、控制面），由第一个 location 建起来；
+- **每进程一个宿主**（监听器、队列 worker、转发通道、控制面），由第一个 location 建起来；
 - **每个 location 各自注册护栏钩子**（钩子只在注册它的 location 生效），会话在哪个目录跑，就由那个目录的护栏管；
 - 控制面 `status` 把各 location 的护栏统计**聚合**后报告。
 
@@ -268,7 +273,7 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 | method | 作用 |
 | --- | --- |
 | `status` | 队列/最近任务/当日预算/**转发通道**（`output.channel`：每仓库 `hookId`/`state`/`received`/`lastEvent`/`lastEventAt`/`lastError`/`staleDeleted`）/护栏（`output.guard`：`blocked`、`blockedReasons`、`kept`、`pruned`、`locations`、`missingAgents`） |
-| `pause` / `resume` | 暂停/恢复取任务（对账也会跟着停） |
+| `pause` / `resume` | 暂停/恢复取任务（已在跑的 job 不被打断） |
 | `retry {jobId}` | 把 `failed`/`expired`/`skipped` 的任务重新排队 |
 
 ### 7.3 日志
@@ -309,7 +314,7 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 | 任务 `expired: session-timeout` | 模型太慢 | 调大 `limits.triageTimeoutMs` / `reviewTimeoutMs` / `implementTimeoutMs`，或换模型 |
 | 美元闸门从不触发 | provider 不上报成本 | 用 token 口径（`perJobTokens`/`dailyTokens`） |
 | 打了 `ready` 没反应 | 打标签的人权限不够 / 标签名与 `ready.label` 不一致 / 该 issue 是 PR | 看 `status.recent` 的 `reason` |
-| 通道一直 `state: unavailable` | 建 dev webhook 返回 403：预览能力不可用，或 token 没有 webhook 写权限（fine-grained 需要 `Webhooks: Read and write`） | 修 token/权限后重启；期间功能降级为仅对账 |
+| 通道一直 `state: unavailable` | 建 dev webhook 返回 403：预览能力不可用，或 token 没有 webhook 写权限（fine-grained 需要 `Webhooks: Read and write`） | 修 token/权限后重启；期间只能靠手动配置的仓库 webhook 投到监听端口 |
 | 通道根本不建 hook | `dryRun: true`（这是有意的："完全无写入"包括不在仓库里留 hook）或 `forward.enabled: false` | 需要实时事件就把 `dryRun` 关掉 |
 | 我手动 `gh webhook forward` 的 hook 消失了 | 通道启动会清扫本仓库内所有指向 `webhook-forwarder.github.com` 的 hook（ADR 0004 记录的被接受后果） | 手工联调时先停插件，或接受共用同一条通道 |
 | 不想让插件占端口 | 设 `listen.enabled: false` | 转发通道不需要端口；`status.plugin` 会显示 `listening:false`/`port:null` |

@@ -12,7 +12,7 @@ import { tempDir } from "./helpers.ts";
  *
  * opencode 对每个 location 加载一次插件，而每次加载都在全新的 module registry 里跑 setup，所以这里
  * 正是"daemon 到底建了零次、一次还是三次"的分界点——这个形状就是为了防住那个 bug（process-state.ts）。
- * 配置里所有联网入口都已关掉（listen、forward、reconcile），因此测试跑的是真实装配，却不需要端口、
+ * 配置里所有联网入口都已关掉（listen、forward），因此测试跑的是真实装配，却不需要端口、
  * webhook 或 GitHub 调用。
  */
 
@@ -26,7 +26,6 @@ function writeConfig(dir: string, overrides: Record<string, unknown> = {}): stri
       listen: { enabled: false, secret: "test-secret" },
       store: { dbPath: join(dir, "ghw.db") },
       forward: { enabled: false },
-      reconcile: { enabled: false },
       repos: { "devcxl/xxxxxxxx": {} },
       logLevel: "error",
       ...overrides,
