@@ -4,7 +4,6 @@ import {
   deniedCommandIn,
   guardDecision,
   isSecretPath,
-  keptToolsForRole,
   policyForRole,
   roleForAgent,
   toolPolicyFor,
@@ -12,6 +11,12 @@ import {
 } from "../src/core/policy/tools.ts";
 
 const AGENTS = { review: "gh-review", triage: "gh-triage", implement: "gh-implement" };
+
+/** 某角色最终保留的工具集：正是 session permissions 与工具裁剪共同依据的那份并集。 */
+function keptToolsForRole(role: "review" | "triage" | "implement"): string[] {
+  const policy = policyForRole(role);
+  return [...policy.allow, ...policy.write];
+}
 
 describe("tool policy table", () => {
   test("the kept tool set per role is pinned (a whitelist change must be deliberate)", () => {

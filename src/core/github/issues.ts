@@ -149,11 +149,6 @@ export function hasCommentMarker(comments: readonly IssueComment[], marker: stri
 }
 
 /** 仓库的少量元信息。 */
-export interface RepoInfo {
-  defaultBranch: string;
-  private: boolean;
-}
-
 /** 取默认分支；字段缺失时退化为 main。 */
 export async function getRepoDefaultBranch(client: GitHubClient, repo: string): Promise<string> {
   const { owner, name } = parseRepo(repo);

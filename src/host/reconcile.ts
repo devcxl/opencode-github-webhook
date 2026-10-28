@@ -5,7 +5,6 @@ import { fetchOpenPullRequests, fetchReadyIssues } from "../core/github/reconcil
 import type { Logger } from "../core/log.ts";
 import { planReconciliation, type ReconcileRequest, type SkippedTarget, type SnapshotReadyIssue, type SnapshotPullRequest } from "../core/reconcile/plan.ts";
 import { enqueueJob, listJobKeysWithStatus, recoverStaleRunning } from "../core/store/jobs.ts";
-import { upsertSyncState } from "../core/store/syncState.ts";
 
 /** 一轮对账的结果，供调用方与测试断言。 */
 export interface ReconcileReport {
@@ -139,13 +138,6 @@ export function createReconciler(options: {
         if (recovered.requeued > 0 || recovered.failed > 0) {
           logger.debug("对账：陈旧 running job 已回收", { repo, ...recovered });
         }
-        upsertSyncState(options.db, {
-          repo,
-          prCursor: pulls.reduce((max, pull) => Math.max(max, pull.number), 0).toString(),
-          issueCursor: readyIssues.reduce((max, issue) => Math.max(max, issue.number), 0).toString(),
-          reconciledAt: now(),
-        });
-
         const report: ReconcileReport = { repo, queued, skipped: plan.skipped, recovered, raced };
         reports.push(report);
 

@@ -5,7 +5,6 @@ import { createLogger } from "../src/core/log.ts";
 import type { SnapshotPullRequest, SnapshotReadyIssue } from "../src/core/reconcile/plan.ts";
 import { openDatabase } from "../src/core/store/db.ts";
 import { listJobs } from "../src/core/store/jobs.ts";
-import { getSyncState } from "../src/core/store/syncState.ts";
 import { createReconciler } from "../src/host/reconcile.ts";
 import { tempDbPath } from "./helpers.ts";
 
@@ -53,7 +52,7 @@ function setup(options: { config?: Config; pulls?: SnapshotPullRequest[]; ready?
 }
 
 describe("reconciler", () => {
-  test("queues the missed review and records what it saw", async () => {
+  test("queues the missed review", async () => {
     const { db, reconciler } = setup();
 
     const reports = await reconciler.runOnce();
@@ -64,7 +63,6 @@ describe("reconciler", () => {
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ kind: "review", repo: REPO, targetNumber: 7, headSha: "abc123", deliveryId: null });
     expect(JSON.parse(jobs[0]!.payload)).toMatchObject({ source: "reconcile" });
-    expect(getSyncState(db, REPO)).toMatchObject({ prCursor: "7", issueCursor: "0" });
     db.close();
   });
 
@@ -109,7 +107,6 @@ describe("reconciler", () => {
 
     expect(reports[0]!.queued).toEqual([]); // 什么都没入队
     expect(listJobs(db)).toHaveLength(0);
-    expect(getSyncState(db, REPO)).toMatchObject({ prCursor: "7" }); // 但仍然记录了看到的内容
     db.close();
   });
 

@@ -21,7 +21,6 @@ import { sessionFooter } from "./session-footer.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/db.ts";
-import type { Job } from "../store/jobs.ts";
 import type { Workspace, WorkspaceRequest } from "../workspace/provision.ts";
 
 /** 由宿主填写的 workspace 字段（roots、limits、logger）。 */
@@ -297,5 +296,3 @@ export function createReviewHandler(deps: ReviewJobDeps): JobHandler {
   };
 }
 
-/** 为 RPC status 视图与测试导出。 */
-export type ReviewJob = Job;

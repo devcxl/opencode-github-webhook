@@ -64,7 +64,7 @@ const repoConfig = z.object({
       implement: z
         .object({
           enabled: z.boolean().default(true),
-          openDraftPR: z.boolean().default(true),
+          /** 开工前先在 issue 上发一条"已受理"。 */
           ackComment: z.boolean().default(true),
         })
         .prefault({}),
@@ -77,8 +77,6 @@ const schema = z.object({
     .object({
       apiBase: z.string().min(1).default("https://api.github.com"),
       tokenEnv: z.string().min(1).default("GHW_GITHUB_TOKEN"),
-      /** bot 使用个人 token 期间固定为 COMMENT（design §5.5）。 */
-      reviewEvent: z.literal("COMMENT").default("COMMENT"),
     })
     .prefault({}),
   listen: z

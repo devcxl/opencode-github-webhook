@@ -125,7 +125,6 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 | --- | --- | --- |
 | `github.apiBase` | `https://api.github.com` | GitHub Enterprise 改这里 |
 | `github.tokenEnv` | `GHW_GITHUB_TOKEN` | 读哪个环境变量做 token |
-| `github.reviewEvent` | `COMMENT` | 固定值（个人 PAT 不能用 `APPROVE`） |
 | `listen.enabled` | `true` | 关掉 HTTP 入口（只靠转发通道时用；关了就不占任何端口） |
 | `listen.host` / `listen.port` / `listen.path` | `127.0.0.1` / `8080` / `/webhook` | 接收器 |
 | `forward.enabled` | `true` | 转发通道（插件自建 dev webhook + 持有事件流，ADR 0004） |
@@ -171,7 +170,6 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 | `ready.allowedPermissions` | `["admin","write"]` | 打标签者需要拥有的仓库权限（权威查询） |
 | `ready.allowedUsers` | `[]` | 显式放行登录名（绕过权限查询） |
 | `ready.implement.enabled` | `true` | 关掉"实现"只保留答复 |
-| `ready.implement.openDraftPR` | `true` | 实现完成后推分支 + 开草稿 PR |
 | `ready.implement.ackComment` | `true` | 动工前在 issue 上回一条"已接收" |
 
 ## 5. 三条链路的行为
@@ -202,7 +200,7 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 - **需求（task/feature/bug）** → 在**隔离工作树**里实现：
   1. 从 `baseBranch`（或默认分支）拉一个新分支 → 2. 开个 ack 评论（`ackComment`）→ 3. agent 干活 →
   4. 没改出东西 → 发"需要信息/拒绝"的说明评论（`needs_info`/`refused`）；
-  5. 改出了东西 → 跑 `testCommand`（用**净化过的环境**，token/secret 已剔除）→ 推分支 → 开**草稿** PR（`openDraftPR`）。
+  5. 改出了东西 → 跑 `testCommand`（用**净化过的环境**，token/secret 已剔除）→ 推分支 → 开**草稿** PR（恒为草稿，无配置开关）。
 - **幂等**：业务键 `ready:<repo>#<n>@<body_hash>`；改动 issue 正文会重新授权一次（新内容需要新授权）。
 - **绝不合并**：草稿 PR 之后的事由人来做。
 

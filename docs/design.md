@@ -179,7 +179,6 @@ job_events(job_id TEXT, seq INTEGER, ts INTEGER, kind TEXT, detail TEXT, PRIMARY
 budget(day TEXT, kind TEXT, runs INTEGER, tokens INTEGER, usd REAL, PRIMARY KEY(day, kind));
 issue_state(repo TEXT, number INTEGER, intent TEXT, confidence REAL, body_hash TEXT, triaged_at INTEGER,
             PRIMARY KEY(repo, number));      -- W2 → W3 的唯一耦合点，显式落库
-sync_state(repo TEXT PRIMARY KEY, pr_cursor TEXT, issue_cursor TEXT, reconciled_at INTEGER);
 ```
 
 - 位置：`~/.local/state/opencode-github-webhook/ghw.db`（`bun:sqlite` 实测可用，E-3）。
@@ -445,7 +444,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 - **"已有任务"包含终态**：`queued/running/succeeded/failed/expired/skipped` 都算已处理（跳过理由带状态，如 `job-succeeded`、`job-failed`）。原因：终态也重排会让每个周期都重试同一件注定失败的活，形成无人监管的花钱回环；失败件由操作者用 RPC `retry` 或改动 issue 正文（内容 hash 变化）后重来。
 - **无人打标签的 ready 不给入队**：timeline 找不到打标签者时跳过并记 `no-label-actor`——授权令牌必须能追溯到人，对账不能凭"标签还在"就开工。
 - 僵尸任务（`running` 超期）由每次对账顺带执行 `recoverStaleRunning`（幂等）。
-- 限流友好：每个 repo 每次对账只发 2–4 个 GET（`?state=open&per_page=50`），并在 `sync_state` 记游标与时间戳；`dryRun` 下只打印将要入队的清单。
+- 限流友好：每个 repo 每次对账只发 2–4 个 GET（`?state=open&per_page=50`）；`dryRun` 下只打印将要入队的清单。（原先的 `sync_state` 水位表只有写、没有任何读者，已删除，见 #58。）
 - **这是"入口非 7×24"的补偿手段，也是重启后自动续上的机制**——设计上把它当成一等公民，而不是兜底补丁。
 
 ### 9.6 转发通道（实现契约 + 实测运维事实）
@@ -500,8 +499,7 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
 {
   "github": {
     "apiBase": "https://api.github.com",
-    "tokenEnv": "GHW_GITHUB_TOKEN",
-    "reviewEvent": "COMMENT"
+    "tokenEnv": "GHW_GITHUB_TOKEN"
   },
   "listen": { "enabled": true, "host": "127.0.0.1", "port": 8080, "path": "/webhook",
               "secretEnv": "GHW_WEBHOOK_SECRET", "hookIdAllowlist": [],
@@ -522,7 +520,7 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
                   "allowedAssociations": [], "fallbackLabel": "needs-triage",
                   "maxPerDay": 50, "postComment": false },
       "ready":  { "label": "ready", "allowedPermissions": ["admin","write"], "allowedUsers": [],
-                  "implement": { "enabled": true, "openDraftPR": true, "ackComment": true } }
+                  "implement": { "enabled": true, "ackComment": true } }
     }
   },
   "agents": { "review": "gh-review", "triage": "gh-triage", "implement": "gh-implement" },

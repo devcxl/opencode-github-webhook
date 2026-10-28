@@ -5,8 +5,8 @@ import { dirname } from "node:path";
 /**
  * store 的入口：打开/创建 SQLite 库并保证 schema 到位（design §4）。
  *
- * Schema v1 —— design §4：deliveries / jobs / job_events 从 M0 起就在用；budget / issue_state /
- * sync_state 也在这里声明，因为 store 是一个整体迁移单元，它们从 M2/M3 起才写入。
+ * Schema v1 —— design §4：deliveries / jobs / job_events 从 M0 起就在用；budget / issue_state
+ * 也在这里声明，因为 store 是一个整体迁移单元，它们从 M2/M3 起才写入。
  */
 const MIGRATIONS: readonly string[] = [
   `
@@ -75,12 +75,6 @@ const MIGRATIONS: readonly string[] = [
     primary key (repo, number)
   );
 
-  create table if not exists sync_state (
-    repo          text primary key,
-    pr_cursor     text,
-    issue_cursor  text,
-    reconciled_at integer
-  );
   `,
 ];
 

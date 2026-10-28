@@ -9,7 +9,8 @@ import { spentToday } from "../store/budget.ts";
 import { ContractSessionError } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
 
-export interface BudgetNoticeSpend {
+/** 一次预算中止涉及的消耗与被突破的那道上限。 */
+interface BudgetSpend {
   usd: number;
   limitUsd: number;
   tokens: number;
@@ -17,17 +18,25 @@ export interface BudgetNoticeSpend {
   tripped: "usd" | "tokens";
 }
 
-export interface BudgetNoticeInput {
+interface BudgetNotice {
   reason: "budget" | "daily-cap";
   /** 任务类型，让读者知道停的是哪条流水线。 */
   kind: string;
-  /** 单个会话被中止时的消耗，以及被突破的那道上限。 */
-  spend?: BudgetNoticeSpend;
+  /** 单个会话被中止时的消耗。 */
+  spend?: BudgetSpend;
   /** 每日上限拒绝任务时的当日消耗。 */
-  daily?: BudgetNoticeSpend;
+  daily?: BudgetSpend;
 }
 
-function describe(spend: BudgetNoticeSpend | undefined): string {
+/** 发布评论所需的依赖；四条路径的宿主都注入同一份。 */
+export interface NoticeDeps {
+  github: GitHubClient;
+  writes: WriteQueue;
+  logger: Logger;
+  dryRun: boolean;
+}
+
+function describe(spend: BudgetSpend | undefined): string {
   if (!spend) return "(数额未知)";
   return spend.tripped === "tokens"
     ? `${spend.tokens} tokens（上限 ${spend.limitTokens} tokens）`
@@ -35,7 +44,7 @@ function describe(spend: BudgetNoticeSpend | undefined): string {
 }
 
 /** 在人会去看的地方解释一次预算中止（design §9.5）。 */
-export function buildBudgetNotice(input: BudgetNoticeInput): string {
+function noticeText(input: BudgetNotice): string {
   if (input.reason === "budget") {
     return [
       "⏸ 自动中止：这次会话的消耗超过了单任务上限。",
@@ -57,10 +66,11 @@ export function buildBudgetNotice(input: BudgetNoticeInput): string {
 
 /**
  * 每个 job 只发一次说明。和其它所有评论一样靠 marker 实现幂等，重试的 job 不会堆叠多条解释。
+ * 返回是否真的发出了评论。
  */
-export async function publishBudgetNotice(
-  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
-  input: BudgetNoticeInput & { repo: string; number: number; jobId: string },
+async function publishNotice(
+  deps: NoticeDeps,
+  input: BudgetNotice & { repo: string; number: number; jobId: string },
 ): Promise<boolean> {
   if (deps.dryRun) {
     deps.logger.info("预算：dry run，中止说明评论未发送", {
@@ -87,58 +97,18 @@ export async function publishBudgetNotice(
     createIssueComment(deps.github, {
       repo: input.repo,
       number: input.number,
-      body: `${buildBudgetNotice(input)}\n\n${marker}`,
+      body: `${noticeText(input)}\n\n${marker}`,
     }),
   );
   return true;
 }
 
 /**
- * 四条跑会话的路径都在回答同一个问题：这是不是一次预算中止，需不需要通知人？判断收在一处，
- * 各路径的措辞与 marker 查重才不会各自漂移。
- */
-export async function handleBudgetStop(
-  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
-  input: { error: unknown; repo: string; number: number; jobId: string; kind: string },
-): Promise<boolean> {
-  if (!(input.error instanceof ContractSessionError)) return false;
-  const { reason, spend } = input.error;
-  if (reason !== "budget" && reason !== "daily-cap") return false;
-
-  deps.logger.debug("预算：判定为预算中止", {
-    repo: input.repo,
-    number: input.number,
-    jobId: input.jobId,
-    kind: input.kind,
-    reason,
-    ...(spend
-      ? {
-          tripped: spend.tripped,
-          usd: spend.usd,
-          limitUsd: spend.limitUsd,
-          tokens: spend.tokens,
-          limitTokens: spend.limitTokens,
-        }
-      : {}),
-  });
-
-  await publishBudgetNotice(deps, {
-    repo: input.repo,
-    number: input.number,
-    jobId: input.jobId,
-    kind: input.kind,
-    reason,
-    ...(reason === "budget" ? { spend } : { daily: spend }),
-  });
-  return true;
-}
-
-/**
- * 会话未通过契约的路径共用的收尾：非契约失败原样抛出；是预算中止就发说明评论；把失败映射成
- * job outcome 只做一次（此前五条路径都手写一遍）。
+ * 会话未通过契约的路径共用的收尾：非契约失败原样抛出；是预算中止就先解释给人看，再把失败映射成
+ * job outcome —— 这两件事此前在每条路径上手写了一遍。
  */
 export async function handleContractFailure(
-  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
+  deps: NoticeDeps,
   error: unknown,
   input: {
     repo: string;
@@ -151,14 +121,20 @@ export async function handleContractFailure(
   },
 ): Promise<JobOutcome> {
   if (!(error instanceof ContractSessionError)) throw error;
-  const noticed = await handleBudgetStop(deps, {
-    error,
-    repo: input.repo,
-    number: input.number,
-    jobId: input.jobId,
-    kind: input.kind,
-  });
-  if (noticed) input.phase("budget-notice");
+
+  const { reason, spend } = error;
+  if (reason === "budget" || reason === "daily-cap") {
+    await publishNotice(deps, {
+      repo: input.repo,
+      number: input.number,
+      jobId: input.jobId,
+      kind: input.kind,
+      reason,
+      ...(reason === "budget" ? { spend } : { daily: spend }),
+    });
+    input.phase("budget-notice");
+  }
+
   deps.logger.debug("预算：契约失败映射为作业结果", {
     repo: input.repo,
     number: input.number,
@@ -166,7 +142,6 @@ export async function handleContractFailure(
     kind: input.kind,
     status: error.status,
     reason: error.reason,
-    noticed,
   });
   return {
     status: error.status,
@@ -182,7 +157,7 @@ export async function handleContractFailure(
  * 免得仓库那边不知道为什么不跑了。
  */
 export async function precheckDailyCap(
-  deps: { github: GitHubClient; writes: WriteQueue; logger: Logger; dryRun: boolean },
+  deps: NoticeDeps,
   input: {
     db: Database;
     limits: { dailyUsd: number; dailyTokens: number };
@@ -205,7 +180,7 @@ export async function precheckDailyCap(
     exceeded: spent >= input.limits.dailyUsd,
   });
   if (spent < input.limits.dailyUsd) return false;
-  await publishBudgetNotice(deps, {
+  await publishNotice(deps, {
     repo: input.repo,
     number: input.number,
     jobId: input.jobId,

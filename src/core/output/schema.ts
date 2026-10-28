@@ -44,7 +44,6 @@ export const triageResult = z.object({
   comment: z.string().max(4000).nullable().default(null),
 });
 
-export type TriageResult = z.infer<typeof triageResult>;
 export type TriageLabel = z.infer<typeof triageLabels>[number];
 
 /**

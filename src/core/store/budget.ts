@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
  */
 
 /** 一个 (day, kind) 桶的累计消耗。 */
-export interface BudgetUsage {
+interface BudgetUsage {
   day: string;
   kind: string;
   runs: number;

@@ -143,11 +143,6 @@ export function policyForRole(role: BotRole): ToolPolicy {
   return POLICIES[role];
 }
 
-/** 未知角色 fail closed：按只读处理，绝不给写工具。 */
-export function policyForUnknownAgent(): ToolPolicy {
-  return POLICIES.review;
-}
-
 /** 这个 agent id 属于三个角色中的哪一个；完全不是我们的 agent 时返回 null。 */
 export function roleForAgent(agent: string, agents: BotAgents): BotRole | null {
   if (agent === agents.review) return "review";
@@ -348,8 +343,3 @@ export function agentPermissions(policy: ToolPolicy): { action: string; resource
   ];
 }
 
-/** 导出给快照测试用：每个角色最终保留的工具集。 */
-export function keptToolsForRole(role: BotRole): string[] {
-  const policy = policyForRole(role);
-  return keepsToolsFor(policy);
-}
