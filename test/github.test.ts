@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { createLogger } from "../src/core/log.ts";
-import { GitHubError, createGitHubClient } from "../src/core/github/client.ts";
-import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { parseRepo } from "../src/core/repo.ts";
+import { createLogger } from "../src/log.ts";
+import { GitHubError, createGitHubClient } from "../src/github/client.ts";
+import { createWriteQueue } from "../src/github/writeQueue.ts";
+import { parseRepo } from "../src/repo.ts";
 import {
   createPullRequestReview,
   hasReviewMarker,
   listPullRequestFiles,
   reviewMarker,
   toPullRequestInfo,
-} from "../src/core/github/pulls.ts";
+} from "../src/github/pulls.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });
 /** sleep 桩：让重试路径在测试里瞬时跑完，不做真实等待。 */

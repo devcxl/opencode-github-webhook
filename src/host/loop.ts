@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
-import type { Config } from "../core/config.ts";
-import type { Logger } from "../core/log.ts";
-import type { JobHandler, JobOutcome } from "../core/jobs/types.ts";
-import { appendJobEvent } from "../core/store/db.ts";
-import { claimNextJob, finishJob, recoverStaleRunning, rescheduleJob, type Job } from "../core/store/jobs.ts";
+import type { Config } from "../config.ts";
+import type { Logger } from "../log.ts";
+import type { JobHandler, JobOutcome } from "../jobs/types.ts";
+import { appendJobEvent } from "../store/db.ts";
+import { claimNextJob, finishJob, recoverStaleRunning, rescheduleJob, type Job } from "../store/jobs.ts";
 
 /** job 泵的控制面：`runOnce` 供测试单步驱动；`pause` 只停止领取新 job，不打断正在执行的那个。 */
 export interface WorkerLoop {

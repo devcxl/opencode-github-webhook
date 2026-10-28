@@ -78,7 +78,7 @@
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-**一个进程、一个状态 owner；入口可以有两条。**（监听器与转发通道并存或只留其一，ADR 0004） job 逻辑（`core/`）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 里（§3）。
+**一个进程、一个状态 owner；入口可以有两条。**（监听器与转发通道并存或只留其一，ADR 0004） job 逻辑（`src/` 中除 `host/` 之外的一切）不感知自己跑在插件里还是 daemon 里；宿主差异被压缩在 `host/` 里（§3）。
 
 > 实测补充（M4）：opencode **按 location 各调一次 `setup`，且每个实例有独立的模块注册表**（模块级变量不共享）。
 > 因此"进程级资源"（监听器、worker loop、转发通道、控制面）锚在 `globalThis`（`src/host/process-state.ts`），
@@ -105,7 +105,7 @@
 3. **评审以你本人身份发出**：无法区分人工评审与 bot 评审（只能靠 body 标记），且无法 approve/request-changes 自己的 PR（C12）。
 4. 插件实例是**每 location 一个**（§9.1）：监听端口需要 bind-or-skip（C3），队列领取必须原子（§4）。
 
-**升级路径（保留但不实现）**：若将来需要 7×24 或多人多仓库，把 `host/` 从"插件宿主"替换为"daemon 宿主"即可，`core/` 不动。这不是投机性抽象——它是本方案里唯一一处为已知未来形态预留的接缝，且只涉及 4 个文件。
+**升级路径（保留但不实现）**：若将来需要 7×24 或多人多仓库，把 `host/` 从"插件宿主"替换为"daemon 宿主"即可，其余目录不动。这不是投机性抽象——它是本方案里唯一一处为已知未来形态预留的接缝，且只涉及 4 个文件。
 
 **为什么不去复刻 `gh webhook forward`**：技术上可行（帧结构 `{Header http.Header, Body []byte}`，原始头与原始体都在，E-1 已证 `WebSocket` 客户端可用）。但它连的是 GitHub **内部未公开服务**（`wss://webhook-forwarder.github.com/forward`，建 hook 在后端、`activate()` 在前端）、官方限定"仅开发用"、每 repo 同时仅一人、不支持 App webhook（C14）。用官方 CLI 至少还能跟着 GitHub 一起修；自己复刻等于把这层风险私有化。
 
@@ -116,21 +116,20 @@
 | 上下文 | 拥有的不变量 | 模块 |
 | --- | --- | --- |
 | **Ingestion** | 只有通过签名+准入的投递能进系统；同一 `X-GitHub-Delivery` 只生效一次 | `host/delivery.ts`（两条入口共用）+ `host/receiver.ts`、`host/forward-channel.ts` |
-| **Orchestration** | 状态机合法；同一目标单飞；并发与预算上限；失败可重放；僵尸任务可恢复 | `store/*`、`host/loop.ts`、`core/router/*` |
-| **Workspace** | 每任务一个隔离工作树，绝不触碰用户主工作区；结束即回收 | `core/workspace/*` |
-| **Agent Execution** | 提示词契约固定；输出必须过 schema；**不持有凭证** | `core/session/*`、`core/prompt/*`、`core/output/*` |
-| **Publication** | 只允许白名单动作；串行+限流；写回带幂等标记；**永不 merge** | `core/github/*` |
-| **Policy** | 谁能触发什么；agent 能用什么工具；能读哪些路径 | `core/router/policy.ts` + `host/guard/*` |
+| **Orchestration** | 状态机合法；同一目标单飞；并发与预算上限；失败可重放；僵尸任务可恢复 | `store/*`、`host/loop.ts`、`router/*` |
+| **Workspace** | 每任务一个隔离工作树，绝不触碰用户主工作区；结束即回收 | `workspace/*` |
+| **Agent Execution** | 提示词契约固定；输出必须过 schema；**不持有凭证** | `session/*`、`prompt/*`、`output/*` |
+| **Publication** | 只允许白名单动作；串行+限流；写回带幂等标记；**永不 merge** | `github/*` |
+| **Policy** | 谁能触发什么；agent 能用什么工具；能读哪些路径 | `policy/tools.ts` + `host/guard.ts` |
 
-**依赖方向**：`host → core → {store, github 客户端}`；`core` 不 import `host`、不 import 插件 API（宿主可替换）；`router` / `output` 是**纯函数**模块（无 I/O，可单测）。
+**依赖方向**：`host → ingest → {jobs, router} → {workspace, github, store, session, prompt, output, policy}`；除 `host/` 之外**没有任何文件** import `host/` 或插件 API（宿主可替换）；`router` / `output` / `policy` 是**纯函数**模块（无 I/O，可单测）。
 
 ### 3.1 目录结构
 
 ```
 src/
-  host/                        # 唯一与宿主耦合的一层；core/ 不感知自己跑在哪
+  host/                        # 唯一与宿主耦合的一层
     plugin.ts                  # Plugin.define：装配入口 + loop + guard + channel + rpc；返回 cleanup
-    delivery.ts                # 投递→任务的唯一实现（验签/准入/路由/幂等），两条入口共用
     receiver.ts                # HTTP 入口：Bun.serve /webhook /healthz；bind-or-skip + 周期重试
     forward-channel.ts         # 转发通道：自建 dev webhook + WebSocket 事件流 + 回执（ADR 0004）
     loop.ts                    # 队列消费：原子领取、单飞、超时、启动恢复
@@ -139,18 +138,18 @@ src/
     process-state.ts           # 进程级单例（宿主、护栏注册表）；模块状态按实例隔离，靠 globalThis 统一
     session-runtime.ts         # ctx.session.* / ctx.event.subscribe 的薄封装（含激活闸门）
     rpc.ts                     # 控制面 status / pause / resume / retry
-  core/
-    config.ts                  # 载入 + 校验（fail-fast，未知键报错）+ 默认值
-    policy/tools.ts            # 护栏策略表（白名单/敏感路径/命令黑名单/会话权限）
-    router/route.ts            # 纯路由：事件+动作 → 任务种类与幂等键
-    jobs/                      # 任务实现：session-run（契约会话）/ review / triage / classify / ready / implement / publish
-    workspace/                 # git 供给/回收、分支、推送、测试命令、scratch
-    session/                   # 运行时契约（types）与文本收集器
-    github/                    # client（重试/限流）、writeQueue、diff、issues/pulls
-    prompt/                    # 各链路的提示词与不可信内容包裹
-    output/                    # 输出契约 schema + 解析（围栏/括号扫描）
-    store/                     # bun:sqlite：db / jobs / budget / issueState
-    signature.ts  log.ts  state.ts
+  ingest/                      # 投递→任务的唯一实现（验签/准入/路由/幂等），两条入口共用
+    delivery.ts
+  router/route.ts              # 纯路由：事件+动作 → 任务种类与幂等键
+  jobs/                        # 任务实现：session-run（契约会话）/ review / triage / classify / ready / implement / publish
+  workspace/                   # git 供给/回收、分支、推送、测试命令、scratch
+  session/                     # 运行时契约（types）与文本收集器
+  github/                      # client（重试/限流）、writeQueue、diff、issues/pulls
+  policy/tools.ts              # 护栏策略表（白名单/敏感路径/命令黑名单/会话权限）
+  prompt/                      # 各链路的提示词与不可信内容包裹
+  output/                      # 输出契约 schema + 解析（围栏/括号扫描）
+  store/                       # bun:sqlite：db / jobs / budget / issueState
+  config.ts  log.ts  log-file.ts  state.ts  repo.ts  signature.ts  business-keys.ts
 docs/  adr/  guides/  research/  agents/
 test/                          # bun test：签名向量、路由表、投递接缝、输出解析、通道（真 WS）、护栏、任务链路
 ```
@@ -235,7 +234,7 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
   "summary": "string", "answer": "string|null", "blockers": ["string"] }
 ```
 
-解析（`core/output/parse.ts`，纯函数）：取该 session 最后一条 assistant 文本 → 提取全部 fenced block → 从后往前取第一个通过 zod 校验的。
+解析（`output/parse.ts`，纯函数）：取该 session 最后一条 assistant 文本 → 提取全部 fenced block → 从后往前取第一个通过 zod 校验的。
 **失败即 fail closed**：追加一次纠偏 prompt → 仍失败则 `job.failed`，**不向 GitHub 写任何内容**。
 **校验是安全边界**：agent 输出只作为 JSON 字段值使用，绝不参与拼接 shell 命令、绝不能改变"写什么/写给谁"。
 
@@ -267,7 +266,7 @@ GET /healthz  → 200（无鉴权；用于确认监听已就绪）
 
 ## 6. 触发矩阵与过滤
 
-`core/router/route.ts` 是纯函数：`route(event, action, payload, config) → {kind, reason} | {kind:"none", reason}`。
+`router/route.ts` 是纯函数：`route(event, action, payload, config) → {kind, reason} | {kind:"none", reason}`。
 
 | # | 事件 | action | 附加条件 | 结果 |
 | --- | --- | --- | --- | --- |
@@ -344,7 +343,7 @@ route(label=ready) → 授权校验（§8.1）→ 若无 issue_state.intent 先�
 
 ### 8.2 能力（agent 能做什么）
 
-策略只有一张表：`src/core/policy/tools.ts`（纯函数，无 I/O）。它按**角色**（review / triage / implement）给出四件事——
+策略只有一张表：`src/policy/tools.ts`（纯函数，无 I/O）。它按**角色**（review / triage / implement）给出四件事——
 工具白名单、敏感路径模式、命令黑名单、以及由同一张表推导出的 session 权限规则（`agentPermissions`），
 所以"会话权限"和"调用拦截"不会各说各话。host 侧只有 `src/host/guard.ts` 一层薄适配，四个挂点：
 
@@ -438,7 +437,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 
 **为什么曾经有它**：C4/C5 —— 插件按 location 懒加载，入口不是 7×24，而 GitHub 从不重投。对账当时是这条空缺的唯一补偿，也是 triage 唯一没有实时事件时的兜底。
 
-**为什么删掉**：转发通道（ADR 0004）落地后它成了第二条实时路径之外的第三套读取逻辑——`core/github/reconcile.ts` + `core/reconcile/plan.ts` + `host/reconcile.ts` 共 411 行，外加 344 行测试与两张只为它写过的表（`sync_state`）。用户明确表示可以接受漏事件，改用 RPC `retry` 人工补。
+**为什么删掉**：转发通道（ADR 0004）落地后它成了第二条实时路径之外的第三套读取逻辑——`github/reconcile.ts` + `reconcile/plan.ts` + `host/reconcile.ts` 共 411 行，外加 344 行测试与两张只为它写过的表（`sync_state`）。用户明确表示可以接受漏事件，改用 RPC `retry` 人工补。
 
 **恢复条件**：如果重新需要"重启后自动续上"，正确的做法不是复原旧的三段式，而是保留一个纯规划器（`快照 → 请求`）与一次启动时调用，不引入定时器与水位表。
 
@@ -591,7 +590,7 @@ M0–M3 全程 `dryRun: true`，M4 起对单个仓库放开。
 
 | ADR | 决策 | 理由摘要 |
 | --- | --- | --- |
-| 0001 | **单进程、插件宿主**；`core/` 与宿主解耦，daemon 形态留作升级路径不做 | 用户前提：opencode 常驻、单用户、要评审意见；插件自开监听可行（E-1）；漏事件代价已被用户接受（§2.1、§9.4） |
+| 0001 | **单进程、插件宿主**；非 `host/` 部分与宿主解耦，daemon 形态留作升级路径不做 | 用户前提：opencode 常驻、单用户、要评审意见；插件自开监听可行（E-1）；漏事件代价已被用户接受（§2.1、§9.4） |
 | 0002 | 凭证只在写回层被读取；agent 只提议、代码执行 | OWASP LLM01 缓解项 4/5/6；输出只作 JSON 字段 |
 | 0003 | 每任务一个 git worktree，与用户主工作区完全隔离 | 最小爆炸半径；review 与 implement 共用供给路径 |
 | 0004 | 写回串行 + 幂等标记 + 动作白名单，**永不 merge** | C13 限流；GitHub 无写幂等键 |

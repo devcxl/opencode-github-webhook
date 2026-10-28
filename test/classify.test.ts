@@ -5,13 +5,13 @@ import {
   storedClassification,
   type ClassifyDeps,
   type IssueFacts,
-} from "../src/core/jobs/classify.ts";
-import { ContractSessionError } from "../src/core/jobs/session-run.ts";
-import { createLogger } from "../src/core/log.ts";
-import { issueBodyHash } from "../src/core/business-keys.ts";
-import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
-import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
-import { getIssueState } from "../src/core/store/issueState.ts";
+} from "../src/jobs/classify.ts";
+import { ContractSessionError } from "../src/jobs/session-run.ts";
+import { createLogger } from "../src/log.ts";
+import { issueBodyHash } from "../src/business-keys.ts";
+import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
+import { listJobEvents, openDatabase } from "../src/store/db.ts";
+import { getIssueState } from "../src/store/issueState.ts";
 import { tempDbPath } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { defaultLogPath } from "../src/core/state.ts";
+import { defaultLogPath } from "../src/state.ts";
 import { guardLocations, resetGuardRegistry } from "../src/host/guard-registry.ts";
 import plugin from "../src/host/plugin.ts";
 import { processState, resetProcessState } from "../src/host/process-state.ts";

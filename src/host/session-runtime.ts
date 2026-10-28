@@ -1,7 +1,7 @@
-import type { Logger } from "../core/log.ts";
-import { agentPermissions, toolPolicyFor, type BotAgents } from "../core/policy/tools.ts";
-import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../core/session/runtime.ts";
-import type { TextCollector } from "../core/session/text-collector.ts";
+import type { Logger } from "../log.ts";
+import { agentPermissions, toolPolicyFor, type BotAgents } from "../policy/tools.ts";
+import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../session/runtime.ts";
+import type { TextCollector } from "../session/text-collector.ts";
 
 /** 本 runtime 需要的插件上下文切片（保持结构化，便于测试）。 */
 export interface PluginSessionContext {

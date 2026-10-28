@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createLogger } from "../src/core/log.ts";
-import { createTextCollector } from "../src/core/session/text-collector.ts";
+import { createLogger } from "../src/log.ts";
+import { createTextCollector } from "../src/session/text-collector.ts";
 import { createSessionRuntime, type PluginSessionContext } from "../src/host/session-runtime.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });

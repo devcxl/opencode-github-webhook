@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigError, loadConfigFile, resolveSecret, validateConfig } from "../src/core/config.ts";
+import { ConfigError, loadConfigFile, resolveSecret, validateConfig } from "../src/config.ts";
 import { tempDir } from "./helpers.ts";
 
 describe("config", () => {

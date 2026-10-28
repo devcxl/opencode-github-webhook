@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig } from "../src/core/config.ts";
-import { createLogger } from "../src/core/log.ts";
-import { openDatabase } from "../src/core/store/db.ts";
+import { validateConfig } from "../src/config.ts";
+import { createLogger } from "../src/log.ts";
+import { openDatabase } from "../src/store/db.ts";
 import type { ForwardChannel } from "../src/host/forward-channel.ts";
 import { registerGuard, resetGuardRegistry } from "../src/host/guard-registry.ts";
 import { resetProcessState } from "../src/host/process-state.ts";

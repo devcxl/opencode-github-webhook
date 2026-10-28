@@ -29,7 +29,7 @@ export interface GitFixture {
  * 它与真实环境的唯一差别就是 remote URL。
  */
 export async function makeGitFixture(options: { commitMessage?: string } = {}): Promise<GitFixture> {
-  const { runGitOrThrow } = await import("../src/core/workspace/git.ts");
+  const { runGitOrThrow } = await import("../src/workspace/git.ts");
   const root = tempDir("ghw-git-");
   const seed = join(root, "seed");
   const remote = join(root, "origin.git");

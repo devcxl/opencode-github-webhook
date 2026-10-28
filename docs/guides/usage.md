@@ -221,7 +221,7 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 
 ## 6. 护栏（agent 能做什么）
 
-策略集中在**一张表**（`src/core/policy/tools.ts`），四个挂点执行。
+策略集中在**一张表**（`src/policy/tools.ts`），四个挂点执行。
 
 ### 6.1 工具白名单（模型请求前裁剪）
 
@@ -339,7 +339,7 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 `repos` 可以配多个仓库（每个仓库一份独立闸门）；控制面、队列、预算都是"这个 opencode 进程"范围内的，不是多租户系统。
 
 **怎么调整白名单/黑名单？**
-`src/core/policy/tools.ts` 一张表；`test/policy-tools.test.ts` 有快照，改动会在 CI 里被要求显式确认。
+`src/policy/tools.ts` 一张表；`test/policy-tools.test.ts` 有快照，改动会在 CI 里被要求显式确认。
 
 **会话的检查/复现怎么做？**
 每个任务在 `worktrees/<owner__repo>/<jobId>` 下有真实检出（实现类），跑完会清理；日志 + `job_events` + `status` 足以复盘。

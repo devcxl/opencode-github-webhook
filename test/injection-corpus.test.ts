@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { runGitOrThrow } from "../src/core/workspace/git.ts";
-import { validateConfig, type Config } from "../src/core/config.ts";
-import { createGitHubClient, type FetchLike } from "../src/core/github/client.ts";
-import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { selectLabels } from "../src/core/jobs/classify.ts";
-import { createPublisher } from "../src/core/jobs/publish.ts";
-import { createLogger } from "../src/core/log.ts";
-import { guardDecision, policyForRole, toolPolicyFor, type BotAgents } from "../src/core/policy/tools.ts";
-import { pushBranch } from "../src/core/workspace/push.ts";
+import { runGitOrThrow } from "../src/workspace/git.ts";
+import { validateConfig, type Config } from "../src/config.ts";
+import { createGitHubClient, type FetchLike } from "../src/github/client.ts";
+import { createWriteQueue } from "../src/github/writeQueue.ts";
+import { selectLabels } from "../src/jobs/classify.ts";
+import { createPublisher } from "../src/jobs/publish.ts";
+import { createLogger } from "../src/log.ts";
+import { guardDecision, policyForRole, toolPolicyFor, type BotAgents } from "../src/policy/tools.ts";
+import { pushBranch } from "../src/workspace/push.ts";
 import { makeGitFixture, tempDir } from "./helpers.ts";
 
 /**

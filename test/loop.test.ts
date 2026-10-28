@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig } from "../src/core/config.ts";
-import type { JobHandler } from "../src/core/jobs/types.ts";
-import { createLogger } from "../src/core/log.ts";
-import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
-import { handleDelivery } from "../src/core/store/jobs.ts";
+import { validateConfig } from "../src/config.ts";
+import type { JobHandler } from "../src/jobs/types.ts";
+import { createLogger } from "../src/log.ts";
+import { listJobEvents, openDatabase } from "../src/store/db.ts";
+import { handleDelivery } from "../src/store/jobs.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
 import { tempDbPath } from "./helpers.ts";
 

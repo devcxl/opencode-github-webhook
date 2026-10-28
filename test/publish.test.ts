@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig, type Config } from "../src/core/config.ts";
-import { createGitHubClient, type FetchLike } from "../src/core/github/client.ts";
-import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { buildPullRequestBody, createPublisher, type Publisher } from "../src/core/jobs/publish.ts";
-import { createLogger } from "../src/core/log.ts";
-import { runGitOrThrow } from "../src/core/workspace/git.ts";
-import { pushBranch } from "../src/core/workspace/push.ts";
+import { validateConfig, type Config } from "../src/config.ts";
+import { createGitHubClient, type FetchLike } from "../src/github/client.ts";
+import { createWriteQueue } from "../src/github/writeQueue.ts";
+import { buildPullRequestBody, createPublisher, type Publisher } from "../src/jobs/publish.ts";
+import { createLogger } from "../src/log.ts";
+import { runGitOrThrow } from "../src/workspace/git.ts";
+import { pushBranch } from "../src/workspace/push.ts";
 import { makeGitFixture, tempDir } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";

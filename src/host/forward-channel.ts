@@ -1,8 +1,8 @@
 import type { Database } from "bun:sqlite";
-import type { Config } from "../core/config.ts";
-import type { GitHubClient } from "../core/github/client.ts";
-import type { Logger } from "../core/log.ts";
-import { createDeliveryHandler, type DeliveryHandler } from "./delivery.ts";
+import type { Config } from "../config.ts";
+import type { GitHubClient } from "../github/client.ts";
+import type { Logger } from "../log.ts";
+import { createDeliveryHandler, type DeliveryHandler } from "../ingest/delivery.ts";
 import { decodeDelivery, decodeFrame, encodeReceipt, frameHeaders, type ForwardFrame } from "./forward-frames.ts";
 import { createHookLifecycle, isForbidden, messageOf } from "./forward-hooks.ts";
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createLogFileSink, resolveLogPath } from "../src/core/log-file.ts";
+import { createLogFileSink, resolveLogPath } from "../src/log-file.ts";
 import { tempDir } from "./helpers.ts";
 
 /**

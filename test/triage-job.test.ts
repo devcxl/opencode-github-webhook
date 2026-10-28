@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig, type Config } from "../src/core/config.ts";
-import { createGitHubClient } from "../src/core/github/client.ts";
-import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import type { JobOutcome, JobHandler } from "../src/core/jobs/types.ts";
-import { createTriageHandler } from "../src/core/jobs/triage.ts";
-import { issueBodyHash } from "../src/core/business-keys.ts";
-import { createLogger } from "../src/core/log.ts";
-import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
-import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
-import { getIssueState } from "../src/core/store/issueState.ts";
-import { handleDelivery } from "../src/core/store/jobs.ts";
+import { validateConfig, type Config } from "../src/config.ts";
+import { createGitHubClient } from "../src/github/client.ts";
+import { createWriteQueue } from "../src/github/writeQueue.ts";
+import type { JobOutcome, JobHandler } from "../src/jobs/types.ts";
+import { createTriageHandler } from "../src/jobs/triage.ts";
+import { issueBodyHash } from "../src/business-keys.ts";
+import { createLogger } from "../src/log.ts";
+import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
+import { listJobEvents, openDatabase } from "../src/store/db.ts";
+import { getIssueState } from "../src/store/issueState.ts";
+import { handleDelivery } from "../src/store/jobs.ts";
 import { createWorkerLoop } from "../src/host/loop.ts";
 import { tempDbPath } from "./helpers.ts";
 

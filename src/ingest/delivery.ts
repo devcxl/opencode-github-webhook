@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
-import type { Config } from "../core/config.ts";
-import type { Logger } from "../core/log.ts";
-import { route } from "../core/router/route.ts";
-import { verifySignature } from "../core/signature.ts";
-import { handleDelivery, recordDelivery } from "../core/store/jobs.ts";
+import type { Config } from "../config.ts";
+import type { Logger } from "../log.ts";
+import { route } from "../router/route.ts";
+import { verifySignature } from "../signature.ts";
+import { handleDelivery, recordDelivery } from "../store/jobs.ts";
 
 /**
  * delivery 变成 job 的唯一入口（design §6，ticket #23）。

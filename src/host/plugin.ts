@@ -4,29 +4,29 @@
  */
 import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
-import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../core/config.ts";
-import { createGitHubClient } from "../core/github/client.ts";
-import { createWriteQueue } from "../core/github/writeQueue.ts";
-import { createReviewHandler } from "../core/jobs/review.ts";
-import { createPublisher } from "../core/jobs/publish.ts";
-import { createReadyHandler } from "../core/jobs/ready.ts";
-import { createTriageHandler } from "../core/jobs/triage.ts";
-import type { JobHandler } from "../core/jobs/types.ts";
-import { createLogFileSink, resolveLogPath, type LogFileSink } from "../core/log-file.ts";
-import { createLogger } from "../core/log.ts";
-import type { BotSessionRuntime } from "../core/session/runtime.ts";
-import { createTextCollector } from "../core/session/text-collector.ts";
-import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../core/state.ts";
-import { openDatabase } from "../core/store/db.ts";
-import { prepareScratchDir, scratchPath } from "../core/workspace/scratch.ts";
-import { runTestCommand, scrubbedEnvironment } from "../core/workspace/test-run.ts";
-import { pushBranch } from "../core/workspace/push.ts";
+import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../config.ts";
+import { createGitHubClient } from "../github/client.ts";
+import { createWriteQueue } from "../github/writeQueue.ts";
+import { createReviewHandler } from "../jobs/review.ts";
+import { createPublisher } from "../jobs/publish.ts";
+import { createReadyHandler } from "../jobs/ready.ts";
+import { createTriageHandler } from "../jobs/triage.ts";
+import type { JobHandler } from "../jobs/types.ts";
+import { createLogFileSink, resolveLogPath, type LogFileSink } from "../log-file.ts";
+import { createLogger } from "../log.ts";
+import type { BotSessionRuntime } from "../session/runtime.ts";
+import { createTextCollector } from "../session/text-collector.ts";
+import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../state.ts";
+import { openDatabase } from "../store/db.ts";
+import { prepareScratchDir, scratchPath } from "../workspace/scratch.ts";
+import { runTestCommand, scrubbedEnvironment } from "../workspace/test-run.ts";
+import { pushBranch } from "../workspace/push.ts";
 import {
   provisionBaseWorkspace,
   provisionWorkspace,
   remoteUrlFor,
   removeWorkspace,
-} from "../core/workspace/provision.ts";
+} from "../workspace/provision.ts";
 import { createForwardChannel } from "./forward-channel.ts";
 import { createGuard, type Guard } from "./guard.ts";
 import { guardFor, registerGuard, unregisterGuard } from "./guard-registry.ts";

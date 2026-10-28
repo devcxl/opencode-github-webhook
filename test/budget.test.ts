@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { budgetDay, budgetSummary, recordBudgetUsage, spentToday } from "../src/core/store/budget.ts";
-import { openDatabase } from "../src/core/store/db.ts";
+import { budgetDay, budgetSummary, recordBudgetUsage, spentToday } from "../src/store/budget.ts";
+import { openDatabase } from "../src/store/db.ts";
 import { tempDbPath } from "./helpers.ts";
 
 describe("budget store", () => {

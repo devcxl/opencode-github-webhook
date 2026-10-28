@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { createLogger } from "../src/core/log.ts";
-import type { BotAgents } from "../src/core/policy/tools.ts";
+import { createLogger } from "../src/log.ts";
+import type { BotAgents } from "../src/policy/tools.ts";
 import { guardLocations, guardSnapshot, registerGuard, resetGuardRegistry, unregisterGuard } from "../src/host/guard-registry.ts";
 import { resetProcessState } from "../src/host/process-state.ts";
 import {

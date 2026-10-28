@@ -8,7 +8,7 @@ import {
   roleForAgent,
   toolPolicyFor,
   toolsToDelete,
-} from "../src/core/policy/tools.ts";
+} from "../src/policy/tools.ts";
 
 const AGENTS = { review: "gh-review", triage: "gh-triage", implement: "gh-implement" };
 

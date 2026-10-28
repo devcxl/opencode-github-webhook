@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig } from "../src/core/config.ts";
-import { createLogger } from "../src/core/log.ts";
-import { computeSignature } from "../src/core/signature.ts";
-import { openDatabase } from "../src/core/store/db.ts";
-import { countQueued, listJobs } from "../src/core/store/jobs.ts";
-import { createDeliveryHandler, type RawDelivery } from "../src/host/delivery.ts";
+import { validateConfig } from "../src/config.ts";
+import { createLogger } from "../src/log.ts";
+import { computeSignature } from "../src/signature.ts";
+import { openDatabase } from "../src/store/db.ts";
+import { countQueued, listJobs } from "../src/store/jobs.ts";
+import { createDeliveryHandler, type RawDelivery } from "../src/ingest/delivery.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**

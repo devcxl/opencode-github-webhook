@@ -1,20 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { validateConfig, type Config } from "../src/core/config.ts";
-import { createGitHubClient } from "../src/core/github/client.ts";
-import { createWriteQueue } from "../src/core/github/writeQueue.ts";
-import { implementBranchName, runImplement } from "../src/core/jobs/implement.ts";
-import type { Publisher, PublishResult } from "../src/core/jobs/publish.ts";
-import type { JobOutcome } from "../src/core/jobs/types.ts";
-import { createLogger } from "../src/core/log.ts";
-import type { WorkResult } from "../src/core/output/schema.ts";
-import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
-import { appendJobEvent, listJobEvents, openDatabase } from "../src/core/store/db.ts";
-import { handleDelivery } from "../src/core/store/jobs.ts";
-import { runGitOrThrow } from "../src/core/workspace/git.ts";
-import { provisionBaseWorkspace, removeWorkspace } from "../src/core/workspace/provision.ts";
-import { runTestCommand, scrubbedEnvironment } from "../src/core/workspace/test-run.ts";
+import { validateConfig, type Config } from "../src/config.ts";
+import { createGitHubClient } from "../src/github/client.ts";
+import { createWriteQueue } from "../src/github/writeQueue.ts";
+import { implementBranchName, runImplement } from "../src/jobs/implement.ts";
+import type { Publisher, PublishResult } from "../src/jobs/publish.ts";
+import type { JobOutcome } from "../src/jobs/types.ts";
+import { createLogger } from "../src/log.ts";
+import type { WorkResult } from "../src/output/schema.ts";
+import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
+import { appendJobEvent, listJobEvents, openDatabase } from "../src/store/db.ts";
+import { handleDelivery } from "../src/store/jobs.ts";
+import { runGitOrThrow } from "../src/workspace/git.ts";
+import { provisionBaseWorkspace, removeWorkspace } from "../src/workspace/provision.ts";
+import { runTestCommand, scrubbedEnvironment } from "../src/workspace/test-run.ts";
 import { makeGitFixture, tempDir } from "./helpers.ts";
 
 const REPO = "devcxl/xxxxxxxx";
@@ -459,7 +459,7 @@ describe("test command environment", () => {
 describe("branch inspection", () => {
   test("sees uncommitted work and the commit list", async () => {
     const fixture = await makeGitFixture();
-    const { inspectWorktree } = await import("../src/core/workspace/branch.ts");
+    const { inspectWorktree } = await import("../src/workspace/branch.ts");
     const { writeFile } = await import("node:fs/promises");
     await writeFile(join(fixture.clone, "dirty.txt"), "wip\n");
     const state_ = await inspectWorktree({ path: fixture.clone, baseSha: "HEAD" });

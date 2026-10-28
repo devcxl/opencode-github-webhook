@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import type { Config } from "../core/config.ts";
-import type { Logger } from "../core/log.ts";
-import { createDeliveryHandler } from "./delivery.ts";
+import type { Config } from "../config.ts";
+import type { Logger } from "../log.ts";
+import { createDeliveryHandler } from "../ingest/delivery.ts";
 
 /** 第一条入口的对外形状：绑定端口、重试循环，以及无 socket 也能测的纯请求路径。 */
 export interface Receiver {

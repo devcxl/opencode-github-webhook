@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeSignature, verifySignature } from "../src/core/signature.ts";
+import { computeSignature, verifySignature } from "../src/signature.ts";
 
 // 三项都取自 GitHub 官方文档的示例：secret、body 与对应的签名值。
 const SECRET = "It's a Secret to Everybody";

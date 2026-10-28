@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { openDatabase, listJobEvents, appendJobEvent } from "../src/core/store/db.ts";
+import { openDatabase, listJobEvents, appendJobEvent } from "../src/store/db.ts";
 import {
   claimNextJob,
   countQueued,
@@ -8,7 +8,7 @@ import {
   handleDelivery,
   recoverStaleRunning,
   requeueJob,
-} from "../src/core/store/jobs.ts";
+} from "../src/store/jobs.ts";
 import { tempDbPath } from "./helpers.ts";
 
 function freshDb() {

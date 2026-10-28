@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createLogger } from "../src/core/log.ts";
-import { runGit, runGitOrThrow } from "../src/core/workspace/git.ts";
-import { provisionWorkspace, removeWorkspace } from "../src/core/workspace/provision.ts";
-import { prepareScratchDir, scratchPath } from "../src/core/workspace/scratch.ts";
+import { createLogger } from "../src/log.ts";
+import { runGit, runGitOrThrow } from "../src/workspace/git.ts";
+import { provisionWorkspace, removeWorkspace } from "../src/workspace/provision.ts";
+import { prepareScratchDir, scratchPath } from "../src/workspace/scratch.ts";
 import { makeGitFixture, tempDir } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });

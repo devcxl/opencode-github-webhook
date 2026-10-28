@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { commentableLines, formatLineRanges, partitionCommentable } from "../src/core/github/diff.ts";
-import { extractFencedBlocks, extractJsonObjects, parseContract } from "../src/core/output/parse.ts";
-import { reviewResult, severityAtLeast } from "../src/core/output/schema.ts";
+import { commentableLines, formatLineRanges, partitionCommentable } from "../src/github/diff.ts";
+import { extractFencedBlocks, extractJsonObjects, parseContract } from "../src/output/parse.ts";
+import { reviewResult, severityAtLeast } from "../src/output/schema.ts";
 
 const PATCH = [
   "@@ -10,7 +10,9 @@ export function handler() {",

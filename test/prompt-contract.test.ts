@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { contractFence, retryPromptFor } from "../src/core/prompt/contract.ts";
-import { IMPLEMENT_RETRY_PROMPT } from "../src/core/prompt/implement.ts";
-import { REPLY_RETRY_PROMPT } from "../src/core/prompt/reply.ts";
-import { REVIEW_RETRY_PROMPT } from "../src/core/prompt/review.ts";
-import { TRIAGE_RETRY_PROMPT } from "../src/core/prompt/triage.ts";
+import { contractFence, retryPromptFor } from "../src/prompt/contract.ts";
+import { IMPLEMENT_RETRY_PROMPT } from "../src/prompt/implement.ts";
+import { REPLY_RETRY_PROMPT } from "../src/prompt/reply.ts";
+import { REVIEW_RETRY_PROMPT } from "../src/prompt/review.ts";
+import { TRIAGE_RETRY_PROMPT } from "../src/prompt/triage.ts";
 
 /**
  * retry prompt 只有一份实现（prompt/contract.ts）：每条流程的纠错轮都必须是同一个包装，

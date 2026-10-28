@@ -1,5 +1,5 @@
-import type { LogFileSink } from "../core/log-file.ts";
-import type { BotSessionRuntime } from "../core/session/runtime.ts";
+import type { LogFileSink } from "../log-file.ts";
+import type { BotSessionRuntime } from "../session/runtime.ts";
 import type { Guard } from "./guard.ts";
 
 /**

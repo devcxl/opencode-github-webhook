@@ -112,4 +112,4 @@ bun test          # 全部单测（含注入语料回归）
 bun run typecheck # tsc --noEmit
 ```
 
-改护栏白名单/敏感路径/命令黑名单：只改 `src/core/policy/tools.ts` 一张表（并有快照测试会提醒你确认）。
+改护栏白名单/敏感路径/命令黑名单：只改 `src/policy/tools.ts` 一张表（并有快照测试会提醒你确认）。

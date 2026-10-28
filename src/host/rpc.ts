@@ -1,10 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { Rpc } from "@opencode/plugin";
 import { z } from "zod";
-import type { Config } from "../core/config.ts";
-import type { Logger } from "../core/log.ts";
-import { budgetDay, budgetSummary } from "../core/store/budget.ts";
-import { countByStatus, countQueued, listJobs, requeueJob } from "../core/store/jobs.ts";
+import type { Config } from "../config.ts";
+import type { Logger } from "../log.ts";
+import { budgetDay, budgetSummary } from "../store/budget.ts";
+import { countByStatus, countQueued, listJobs, requeueJob } from "../store/jobs.ts";
 import type { ForwardChannel } from "./forward-channel.ts";
 import { guardLocations, guardSnapshot } from "./guard-registry.ts";
 import type { WorkerLoop } from "./loop.ts";

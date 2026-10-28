@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig } from "../src/core/config.ts";
-import { route } from "../src/core/router/route.ts";
+import { validateConfig } from "../src/config.ts";
+import { route } from "../src/router/route.ts";
 
 const config = validateConfig({
   repos: {

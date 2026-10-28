@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { openDatabase } from "../src/core/store/db.ts";
+import { openDatabase } from "../src/store/db.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**

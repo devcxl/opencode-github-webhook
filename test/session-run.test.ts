@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ContractSessionError, runContractSession, type ContractSessionInput } from "../src/core/jobs/session-run.ts";
-import { createLogger } from "../src/core/log.ts";
-import { reviewResult } from "../src/core/output/schema.ts";
-import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/core/session/runtime.ts";
-import { budgetDay, budgetSummary, recordBudgetUsage } from "../src/core/store/budget.ts";
-import { listJobEvents, openDatabase } from "../src/core/store/db.ts";
+import { ContractSessionError, runContractSession, type ContractSessionInput } from "../src/jobs/session-run.ts";
+import { createLogger } from "../src/log.ts";
+import { reviewResult } from "../src/output/schema.ts";
+import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
+import { budgetDay, budgetSummary, recordBudgetUsage } from "../src/store/budget.ts";
+import { listJobEvents, openDatabase } from "../src/store/db.ts";
 import { tempDbPath } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });

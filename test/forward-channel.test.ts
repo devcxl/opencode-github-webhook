@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { validateConfig } from "../src/core/config.ts";
-import { createGitHubClient } from "../src/core/github/client.ts";
-import { createLogger } from "../src/core/log.ts";
-import { computeSignature } from "../src/core/signature.ts";
-import { openDatabase } from "../src/core/store/db.ts";
-import { listJobs } from "../src/core/store/jobs.ts";
+import { validateConfig } from "../src/config.ts";
+import { createGitHubClient } from "../src/github/client.ts";
+import { createLogger } from "../src/log.ts";
+import { computeSignature } from "../src/signature.ts";
+import { openDatabase } from "../src/store/db.ts";
+import { listJobs } from "../src/store/jobs.ts";
 import { createForwardChannel, type ForwardFrame } from "../src/host/forward-channel.ts";
 import { createReceiver } from "../src/host/receiver.ts";
 import { tempDbPath } from "./helpers.ts";

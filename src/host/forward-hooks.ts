@@ -1,6 +1,6 @@
-import type { GitHubClient } from "../core/github/client.ts";
-import type { Logger } from "../core/log.ts";
-import { parseRepo } from "../core/repo.ts";
+import type { GitHubClient } from "../github/client.ts";
+import type { Logger } from "../log.ts";
+import { parseRepo } from "../repo.ts";
 
 /**
  * 转发通道的 GitHub 侧：dev webhook 的一生 —— 创建、清扫、删除、激活 —— 附带连接状态机需要的

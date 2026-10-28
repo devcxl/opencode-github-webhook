@@ -1,5 +1,5 @@
-import type { Logger } from "../core/log.ts";
-import type { BotAgents } from "../core/policy/tools.ts";
+import type { Logger } from "../log.ts";
+import type { BotAgents } from "../policy/tools.ts";
 import {
   agentPermissions,
   guardDecision,
@@ -8,12 +8,12 @@ import {
   toolPolicyFor,
   toolsToDelete,
   UNTRUSTED_CONTENT_NOTICE,
-} from "../core/policy/tools.ts";
+} from "../policy/tools.ts";
 
 /**
  * 最外层护栏（design §8.2）：三个 bot agent 能看什么、能做什么。
  *
- * 三处，全部由 `core/policy/tools.ts` 里的纯表决定：
+ * 三处，全部由 `src/policy/tools.ts` 里的纯表决定：
  * 1. `agent.transform` —— 隐藏 agent，并给它们权限与系统前言；
  * 2. session `context` hook —— 在**模型请求之前**裁掉多余工具，并声明它读到的一切都是不可信数据；
  * 3. tool `execute.before` hook 与 permission `evaluate` hook —— 拦下会读凭证、触网或在 worktree
