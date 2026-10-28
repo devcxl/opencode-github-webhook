@@ -227,6 +227,7 @@ async function runReady(
     repo: REPO,
     hookId: null,
     sender: options.actor ?? "maintainer",
+    via: "http" as const,
     payload: JSON.stringify({
       action: "labeled",
       label: { name: "ready" },

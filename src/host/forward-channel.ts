@@ -116,6 +116,7 @@ export function createForwardChannel(options: {
       db,
       logger,
       secret,
+      via: "forward",
       ...(options.now ? { now: options.now } : {}),
     });
   }

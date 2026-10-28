@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import { budgetDay, budgetSummary } from "../store/budget.ts";
-import { countByStatus, countQueued, listJobs, requeueJob } from "../store/jobs.ts";
+import { countByStatus, countDeliveriesByVia, countQueued, listJobs, requeueJob } from "../store/jobs.ts";
 import type { ForwardChannel } from "./forward-channel.ts";
 import { guardLocations, guardSnapshot } from "./guard-registry.ts";
 import type { WorkerLoop } from "./loop.ts";
@@ -27,6 +27,8 @@ const statusOutput = z.object({
     queued: z.number(),
     byStatus: z.record(z.string(), z.number()),
   }),
+  /** 两条入口各自的投递量：`via` 是"其中一条还用不用"的直接证据。 */
+  ingress: z.array(z.object({ via: z.string(), deliveries: z.number(), lastAt: z.number() })),
   recent: z.array(
     z.object({
       id: z.string(),
@@ -120,6 +122,7 @@ export async function registerControlPlane(options: {
           dbPath,
         },
         queue: { queued: countQueued(db), byStatus: countByStatus(db) },
+        ingress: countDeliveriesByVia(db),
         recent: listJobs(db, { limit: 10 }).map((job) => ({
           id: job.id,
           kind: job.kind,

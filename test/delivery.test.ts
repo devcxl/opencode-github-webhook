@@ -3,7 +3,7 @@ import { validateConfig } from "../src/config.ts";
 import { createLogger } from "../src/log.ts";
 import { computeSignature } from "../src/signature.ts";
 import { openDatabase } from "../src/store/db.ts";
-import { countQueued, listJobs } from "../src/store/jobs.ts";
+import { countQueued, deliveryVia, listJobs } from "../src/store/jobs.ts";
 import { createDeliveryHandler, type RawDelivery } from "../src/ingest/delivery.ts";
 import { tempDbPath } from "./helpers.ts";
 
@@ -37,7 +37,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     repos: { [REPO]: {} },
     ...overrides,
   });
-  const deliver = createDeliveryHandler({ config, db, logger, secret: SECRET });
+  const deliver = createDeliveryHandler({ config, db, logger, secret: SECRET, via: "http" });
   return { db, config, deliver };
 }
 
@@ -75,6 +75,8 @@ describe("shared delivery handler", () => {
     const jobs = listJobs(db);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ kind: "review", repo: REPO, targetNumber: 7, headSha: "abc123" });
+    // 来源随投递一起落库：删不删某条入口，靠这张表回答，而不是靠感觉。
+    expect(deliveryVia(db, "delivery-1")).toBe("http");
     db.close();
   });
 

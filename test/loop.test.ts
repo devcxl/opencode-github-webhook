@@ -19,6 +19,7 @@ function setupHandler(outcome: () => { status: "expired" | "failed" | "succeeded
     repo: "devcxl/xxxxxxxx",
     hookId: null,
     sender: "devcxl",
+    via: "http" as const,
     payload: "{}",
     queueMax: 10,
     kind: "review",

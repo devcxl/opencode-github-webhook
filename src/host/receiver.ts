@@ -36,7 +36,7 @@ export function createReceiver(options: {
   const { config, db, logger, secret } = options;
   const { host, port, path } = config.listen;
   // 每条入口（本监听器，以及之后的转发通道）都走同一个函数。
-  const deliver = createDeliveryHandler({ config, db, logger, secret, ...(options.now ? { now: options.now } : {}) });
+  const deliver = createDeliveryHandler({ config, db, logger, secret, via: "http", ...(options.now ? { now: options.now } : {}) });
 
   let server: ReturnType<typeof Bun.serve> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;

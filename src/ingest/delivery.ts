@@ -3,7 +3,7 @@ import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import { route } from "../router/route.ts";
 import { verifySignature } from "../signature.ts";
-import { handleDelivery, recordDelivery } from "../store/jobs.ts";
+import { handleDelivery, recordDelivery, type DeliveryVia } from "../store/jobs.ts";
 
 /**
  * delivery 变成 job 的唯一入口（design §6，ticket #23）。
@@ -70,9 +70,11 @@ export function createDeliveryHandler(options: {
   db: Database;
   logger: Logger;
   secret: string;
+  /** 这条入口是谁。落进 deliveries.via，用来回答"两套入口各自还用不用"。 */
+  via: DeliveryVia;
   now?: () => number;
 }): DeliveryHandler {
-  const { config, db, logger, secret } = options;
+  const { config, db, logger, secret, via } = options;
   const now = options.now ?? Date.now;
 
   return ({ headers, raw }) => {
@@ -112,7 +114,7 @@ export function createDeliveryHandler(options: {
 
     if (routed.kind === "none") {
       // 被忽略的 delivery 也落一条记录：同一 delivery 重投时，它才会被判成 duplicate 而不是再次忽略。
-      const isNew = recordDelivery(db, { ...facts, outcome: "ignored", reason: routed.reason }, now());
+      const isNew = recordDelivery(db, { ...facts, via, outcome: "ignored", reason: routed.reason }, now());
       logger.info("投递：已忽略", {
         event: facts.event,
         action: facts.action,
@@ -131,6 +133,7 @@ export function createDeliveryHandler(options: {
       db,
       {
         ...facts,
+        via,
         payload: JSON.stringify(payload),
         queueMax: config.limits.queueMax,
         kind: routed.kind,

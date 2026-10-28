@@ -175,6 +175,7 @@ async function runImplementJob(
     repo: REPO,
     hookId: null,
     sender: "maintainer",
+    via: "http" as const,
     payload: "{}",
     queueMax: 10,
     kind: "ready",

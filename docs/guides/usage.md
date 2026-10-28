@@ -272,7 +272,7 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 
 | method | 作用 |
 | --- | --- |
-| `status` | 队列/最近任务/当日预算/**转发通道**（`output.channel`：每仓库 `hookId`/`state`/`received`/`lastEvent`/`lastEventAt`/`lastError`/`staleDeleted`）/护栏（`output.guard`：`blocked`、`blockedReasons`、`rejectedAsks`、`locations`、`missingAgents`） |
+| `status` | 队列/最近任务/**入口来源**（`output.ingress`：每入口的投递数与最后时间）/当日预算/**转发通道**（`output.channel`：每仓库 `hookId`/`state`/`received`/`lastEvent`/`lastEventAt`/`lastError`/`staleDeleted`）/护栏（`output.guard`：`blocked`、`blockedReasons`、`rejectedAsks`、`locations`、`missingAgents`） |
 | `pause` / `resume` | 暂停/恢复取任务（已在跑的 job 不被打断） |
 | `retry {jobId}` | 把 `failed`/`expired`/`skipped` 的任务重新排队 |
 

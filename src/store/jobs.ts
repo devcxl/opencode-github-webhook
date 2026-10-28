@@ -171,6 +171,9 @@ function findLiveJobByKey(db: Database, dedupeKey: string): Job | null {
   return row ? toJob(row) : null;
 }
 
+/** 这条投递从哪条入口进来。两条入口共用同一个处理函数，靠它区分。 */
+export type DeliveryVia = "http" | "forward";
+
 /** 一次投递的入库字段；`outcome` 的最终值由处理路径决定。 */
 export interface DeliveryInput {
   deliveryId: string;
@@ -179,6 +182,7 @@ export interface DeliveryInput {
   repo: string;
   hookId: string | null;
   sender: string | null;
+  via: DeliveryVia;
   outcome: DeliveryOutcome;
   reason?: string;
 }
@@ -189,7 +193,7 @@ export interface DeliveryInput {
  */
 export function recordDelivery(db: Database, input: DeliveryInput, now = Date.now()): boolean {
   const result = db.run(
-    "insert or ignore into deliveries (delivery_id, event, action, repo, hook_id, sender, received_at, outcome, reason) values (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "insert or ignore into deliveries (delivery_id, event, action, repo, hook_id, sender, received_at, outcome, reason, via) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [
       input.deliveryId,
       input.event,
@@ -200,9 +204,27 @@ export function recordDelivery(db: Database, input: DeliveryInput, now = Date.no
       now,
       input.outcome,
       input.reason ?? null,
+      input.via,
     ],
   );
   return result.changes > 0;
+}
+
+/** 某条投递从哪条入口进来；没记录过返回 null。 */
+export function deliveryVia(db: Database, deliveryId: string): DeliveryVia | null {
+  const row = db.query("select via from deliveries where delivery_id = ?").get(deliveryId) as {
+    via: string | null;
+  } | null;
+  return (row?.via as DeliveryVia | undefined) ?? null;
+}
+
+/** 按入口统计投递数与最近一条的时间：两条入口"各自还用不用"的直接答案。 */
+export function countDeliveriesByVia(db: Database): { via: DeliveryVia; deliveries: number; lastAt: number }[] {
+  return db
+    .query(
+      "select via, count(*) as deliveries, max(received_at) as lastAt from deliveries where via is not null group by via",
+    )
+    .all() as { via: DeliveryVia; deliveries: number; lastAt: number }[];
 }
 
 /**

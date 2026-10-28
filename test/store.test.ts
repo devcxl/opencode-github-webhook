@@ -23,6 +23,7 @@ function delivery(overrides: Record<string, unknown> = {}) {
     repo: "devcxl/xxxxxxxx",
     hookId: "42",
     sender: "devcxl",
+    via: "http" as const,
     payload: "{}",
     queueMax: 200,
     dedupeKey: "unknown:pull_request.opened:devcxl/xxxxxxxx#1@sha1",

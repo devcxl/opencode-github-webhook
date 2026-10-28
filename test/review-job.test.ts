@@ -185,6 +185,7 @@ async function runJobWithDatabase(
     repo: REPO,
     hookId: null,
     sender: "devcxl",
+    via: "http" as const,
     payload: JSON.stringify({ action: "opened", repository: { full_name: REPO } }),
     queueMax: 10,
     kind: "review",

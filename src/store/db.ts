@@ -19,7 +19,8 @@ const MIGRATIONS: readonly string[] = [
     sender      text,
     received_at integer not null,
     outcome     text not null,
-    reason      text
+    reason      text,
+    via         text
   );
 
   create table if not exists jobs (
@@ -95,6 +96,19 @@ export function openDatabase(path: string): Database {
 function applyMigrations(db: Database): void {
   for (const migration of MIGRATIONS) db.exec(migration);
   migrateJobWorktreeColumn(db);
+  migrateDeliveryViaColumn(db);
+}
+
+/**
+ * Schema v3 —— `deliveries.via` 记录这条投递从哪条入口进来（`http` 监听器 / `forward` 转发通道）。
+ *
+ * 存在的理由是把"两条入口各自还用不用"变成可查的数据，而不是凭感觉决定是否删掉其中一条。
+ * `add column` 不幂等，所以先查列。
+ */
+function migrateDeliveryViaColumn(db: Database): void {
+  const columns = db.query("pragma table_info(deliveries)").all() as { name: string }[];
+  if (columns.some((column) => column.name === "via")) return;
+  db.exec("alter table deliveries add column via text");
 }
 
 /**

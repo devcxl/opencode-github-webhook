@@ -68,6 +68,8 @@ describe("control plane status", () => {
 
     expect(output.plugin).toMatchObject({ id: "github-webhook", listening: false, port: null, paused: false });
     expect(receiver.listening).toBe(false);
+    // 空库时 ingress 为空数组，而不是缺字段：消费者不必区分"没有数据"和"字段不存在"。
+    expect(output.ingress).toEqual([]);
     await control!.dispose();
     db.close();
   });
