@@ -16,7 +16,6 @@ export interface TextCollector {
   handle(event: EventLike): void;
   /** 该 session 目前看到的最新 assistant 文本，附带识别下一条所需的身份信息。 */
   latest(sessionID: string): AssistantText | null;
-  forget(sessionID: string): void;
   readonly size: number;
 }
 
@@ -60,9 +59,6 @@ export function createTextCollector(options: { maxSessions?: number } = {}): Tex
     },
     latest(sessionID) {
       return entries.get(sessionID) ?? null;
-    },
-    forget(sessionID) {
-      entries.delete(sessionID);
     },
     get size() {
       return entries.size;

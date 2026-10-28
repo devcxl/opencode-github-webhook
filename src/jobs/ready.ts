@@ -15,7 +15,7 @@ import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../business-keys.ts";
 import { appendJobEvent } from "../store/db.ts";
 import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
-import { budgetLimits, runContractSession } from "./session-run.ts";
+import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import { buildReplyComment } from "./publish.ts";
 import { sessionFooter } from "./session-footer.ts";
 import { classifyIssue } from "./classify.ts";
@@ -134,40 +134,42 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
     try {
       let result: WorkResult;
       let sessionId: string;
+      let cost: SessionCost = null;
       try {
         const run = await runContractSession(
-        { runtime: deps.runtime, logger, now },
-        {
-          db,
-          jobId: job.id,
-          title: `Answer issue #${issueNumber} — ${job.repo}`,
-          agent: deps.config.agents.implement,
-          directory: workspace.path,
-          metadata: {
-            source: "github-webhook",
+          { runtime: deps.runtime, logger, now },
+          {
+            db,
             jobId: job.id,
-            kind: "ready-reply",
-            repo: job.repo,
-            number: issueNumber,
+            title: `Answer issue #${issueNumber} — ${job.repo}`,
+            agent: deps.config.agents.implement,
+            directory: workspace.path,
+            metadata: {
+              source: "github-webhook",
+              jobId: job.id,
+              kind: "ready-reply",
+              repo: job.repo,
+              number: issueNumber,
+            },
+            ...(deps.model ? { model: deps.model } : {}),
+            timeoutMs: deps.config.limits.triageTimeoutMs,
+            prompt: buildReplyPrompt({
+              repo: job.repo,
+              number: issueNumber,
+              title: issue.title,
+              body: issue.body,
+              author: issue.authorLogin,
+              baseRef,
+              hasCheckout: true,
+            }),
+            retryPrompt: REPLY_RETRY_PROMPT,
+            schema: workResult,
+            budget: budgetLimits(db, "ready", deps.config.limits),
           },
-          ...(deps.model ? { model: deps.model } : {}),
-          timeoutMs: deps.config.limits.triageTimeoutMs,
-          prompt: buildReplyPrompt({
-            repo: job.repo,
-            number: issueNumber,
-            title: issue.title,
-            body: issue.body,
-            author: issue.authorLogin,
-            baseRef,
-            hasCheckout: true,
-          }),
-          retryPrompt: REPLY_RETRY_PROMPT,
-          schema: workResult,
-          budget: budgetLimits(db, "ready", deps.config.limits),
-        },
         );
         result = run.value;
         sessionId = run.sessionId;
+        cost = run.cost;
       } catch (error) {
         return await handleContractFailure(
           { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
@@ -179,7 +181,6 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
 
       const marker = commentMarker(job.id);
       const commentBody = buildReplyComment(result);
-      const cost = await deps.runtime.cost(sessionId).catch(() => null);
       const body = `${commentBody}\n\n_${sessionFooter({ model: deps.model, cost, sessionId })}_\n\n${marker}`;
 
       if (deps.config.dryRun) {
@@ -203,7 +204,6 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
         createIssueComment(deps.github, { repo: job.repo, number: issueNumber, body }),
       );
       phase("comment-posted");
-      deps.runtime.forget(sessionId);
       return { status: "succeeded", reason: "answered", sessionId, directory: workspace.path };
     } finally {
       await deps.workspace.remove(workspace, logger).catch((error: unknown) => {

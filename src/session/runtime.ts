@@ -56,5 +56,4 @@ export interface BotSessionRuntime {
    * 而用户自己的会话绝不受影响。
    */
   ownsSession(sessionID: string): boolean;
-  forget(sessionID: string): void;
 }

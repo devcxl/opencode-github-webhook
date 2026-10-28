@@ -12,7 +12,7 @@ import type { JobHandler, JobOutcome } from "./types.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
 import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
-import { budgetLimits, runContractSession } from "./session-run.ts";
+import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import { sessionFooter } from "./session-footer.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { ModelRef } from "../session/runtime.ts";
@@ -117,6 +117,7 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
     phase("files-fetched", `${files.length} files, commentable lines: ${commentable.map((entry) => `${entry.path}:${entry.lines}`).join(" ")}`);
 
     let sessionId: string | undefined;
+    let cost: SessionCost = null;
     try {
       // 所有 job 共用同一个会话执行器：同样的激活闸门、同样的文本等待语义、
       // 同样只纠正一轮，以及同样的消耗上限（见 session-run.ts）。
@@ -164,6 +165,7 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
         );
         review = run.value;
         sessionId = run.sessionId;
+        cost = run.cost;
       } catch (error) {
         return await handleContractFailure(
           { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
@@ -182,7 +184,6 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
       if (dropped.length > 0) {
       }
 
-      const cost = await deps.runtime.cost(sessionId).catch(() => null);
       const body = buildReviewBody({ review, dropped, model: deps.model, cost, sessionId, headSha: pr.headSha });
 
       if (deps.config.dryRun) {
@@ -214,7 +215,6 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
         }),
       );
       phase("published", `review ${published.id}`);
-      deps.runtime.forget(sessionId);
       return { status: "succeeded", reason: "published", sessionId, directory: workspace.path };
     } finally {
       await deps.workspace.remove(workspace, logger).catch((error: unknown) => {

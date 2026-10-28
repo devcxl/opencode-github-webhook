@@ -8,7 +8,7 @@ import { commitWorktreeChanges, inspectWorktree } from "../workspace/branch.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
 import { handleContractFailure } from "./budget-notice.ts";
 import type { JobDeps, JobRunContext } from "./context.ts";
-import { budgetLimits, runContractSession } from "./session-run.ts";
+import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
 
 export interface ImplementRequest {
@@ -55,6 +55,7 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
   try {
     let result: ImplementResult;
     let sessionId: string;
+    let cost: SessionCost = null;
     try {
       const run = await runContractSession(
         { runtime: deps.runtime, logger, now },
@@ -90,6 +91,7 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
       );
       result = run.value;
       sessionId = run.sessionId;
+      cost = run.cost;
     } catch (error) {
       return await handleContractFailure(
         { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
@@ -165,7 +167,6 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
       };
     }
 
-    const cost = await deps.runtime.cost(sessionId).catch(() => null);
     const published = await deps.publisher.publish({
       jobId: job.id,
       repo: job.repo,

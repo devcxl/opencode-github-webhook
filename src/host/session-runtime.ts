@@ -168,9 +168,5 @@ export function createSessionRuntime(options: {
     ownsSession(sessionID) {
       return botSessions.has(sessionID);
     },
-
-    forget(sessionID) {
-      collector.forget(sessionID);
-    },
   };
 }

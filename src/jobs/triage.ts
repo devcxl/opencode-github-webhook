@@ -189,7 +189,6 @@ export function createTriageHandler(deps: JobDeps): JobHandler {
       }
     }
 
-    if (sessionId) deps.runtime.forget(sessionId);
     return { status: "succeeded", sessionId, directory: scratch };
   };
 }

@@ -78,8 +78,7 @@ describe("session runtime", () => {
     });
     const fresh = await runtime.waitForAssistantText("ses_1", { since: "msg_a", graceMs: 150, pollMs: 25 });
     expect(fresh).toBe("second");
-    runtime.forget("ses_1");
-    expect(runtime.lastAssistantMessageId("ses_1")).toBeNull();
+    expect(runtime.lastAssistantMessageId("ses_1")).toBe("msg_b");
   });
 
   test("the activation gate reports whether this plugin is active for a location", async () => {
@@ -149,10 +148,7 @@ describe("session runtime", () => {
       metadata: {},
     });
     expect(runtime.ownsSession(session.id)).toBe(true);
-    // 忘掉收集的文本不能连带忘掉 session id：已结束会话迟到的权限请求仍须被拒绝，
-    // 而不是挂在那里等人工处理。
-    runtime.forget(session.id);
-    expect(runtime.ownsSession(session.id)).toBe(true);
+    // 已结束会话迟到的权限请求仍须被拒绝，而不是挂在那里等人工处理。
     expect(runtime.ownsSession("ses_theirs")).toBe(false);
   });
 

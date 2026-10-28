@@ -97,9 +97,14 @@ export interface ContractSessionInput<T> {
   budget?: BudgetLimits;
 }
 
+/** 本次会话的累计消耗；provider 不上报时为 null。 */
+export type SessionCost = { usd: number; tokens: number } | null;
+
 export interface ContractSessionResult<T> {
   value: T;
   sessionId: string;
+  /** 会话累计成本与 token 数 —— 一次查询，避免每个发布点各查一遍。 */
+  cost: SessionCost;
 }
 
 const DEFAULT_BUDGET_POLL_MS = 5000;
@@ -148,6 +153,8 @@ export async function runContractSession<T>(
       );
     }
   }
+
+  const readCost = () => deps.runtime.cost(sessionId).catch((): SessionCost => null);
 
   const session = await deps.runtime.createSession({
     title: input.title,
@@ -260,11 +267,11 @@ export async function runContractSession<T>(
       }
     }
 
-    return { value: parsed.value!, sessionId };
+    return { value: parsed.value!, sessionId, cost: await readCost() };
   } finally {
     // 成败都记账：超时或被中止的会话同样花掉了钱（design §9.5）。
     if (input.budget) {
-      const cost = await deps.runtime.cost(sessionId).catch(() => null);
+      const cost = await deps.runtime.cost(sessionId).catch((): SessionCost => null);
       const usd = cost?.usd ?? 0;
       const tokens = cost?.tokens ?? 0;
       recordBudgetUsage(input.budget.db, {

@@ -88,7 +88,6 @@ function makeRuntime(): BotSessionRuntime {
     ownsSession() {
       return true;
     },
-    forget() {},
   };
 }
 
