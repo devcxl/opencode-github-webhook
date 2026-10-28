@@ -120,19 +120,16 @@ describe("control plane status", () => {
       dispose: async () => {},
       handlePermissionAsked: () => {},
       stats: () => ({
-        kept: { "gh-review": ["glob", "grep", "read"] },
-        pruned: { "gh-review": ["shell"] },
         blocked: 2,
         blockedReasons: { "secret-path": 2 },
         rejectedAsks: 1,
-        hardened: [],
         missingAgents: [],
       }),
     });
 
     const output = await status();
 
-    expect(output.guard).toMatchObject({ blocked: 2, rejectedAsks: 1, kept: { "gh-review": ["glob", "grep", "read"] } });
+    expect(output.guard).toMatchObject({ blocked: 2, rejectedAsks: 1, blockedReasons: { "secret-path": 2 } });
     expect(output.guard.locations).toEqual(["/tmp/opencode/t10/locA"]);
     resetGuardRegistry();
     await control!.dispose();

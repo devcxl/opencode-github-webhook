@@ -77,18 +77,12 @@ export interface GuardContext {
 
 /** guard 的计数器与快照证据，聚合后经控制面暴露。 */
 export interface GuardStats {
-  /** 裁剪后各 agent 最后观察到的工具集：快照证据。 */
-  kept: Record<string, string[]>;
-  /** 各 agent 被剪掉的工具（只有确实剪掉时才有条目）。 */
-  pruned: Record<string, string[]>;
   /** 被 execute.before 拦下的调用次数。 */
   blocked: number;
   /** 拦截原因计数。 */
   blockedReasons: Record<string, number>;
   /** 兜底拒绝掉的权限请求数（应当停在 guard 没能预防的那些上）。 */
   rejectedAsks: number;
-  /** 已完成加固的 agent id。 */
-  hardened: string[];
   /** 配置缺失、无法加固的 agent id。 */
   missingAgents: string[];
 }
@@ -123,18 +117,7 @@ export function createGuard(options: {
   ownsSession: (sessionID: string) => boolean;
 }): Guard {
   const { ctx, agents, logger } = options;
-  const stats: GuardStats = {
-    kept: {},
-    pruned: {},
-    blocked: 0,
-    blockedReasons: {},
-    rejectedAsks: 0,
-    hardened: [],
-    missingAgents: [],
-  };
-
-  /** 工具集已被测量过一次的 agent（有意思的日志只发生在第一次）。 */
-  const loggedSets = new Set<string>();
+  const stats: GuardStats = { blocked: 0, blockedReasons: {}, rejectedAsks: 0, missingAgents: [] };
 
   const counts = (reason: string) => {
     stats.blocked += 1;
@@ -168,7 +151,6 @@ export function createGuard(options: {
             target.system = preamble.length > 0 ? `${UNTRUSTED_CONTENT_NOTICE}\n\n${preamble}` : UNTRUSTED_CONTENT_NOTICE;
           }
         });
-        if (!stats.hardened.includes(agentId)) stats.hardened.push(agentId);
       }
     });
   }
@@ -182,29 +164,15 @@ export function createGuard(options: {
         const present = Object.keys(tools);
         const removed = toolsToDelete(policy, present);
         for (const id of removed) delete tools[id];
-        // 排序是为了让状态输出与验收证据在多次运行之间稳定。
-        const kept = Object.keys(tools).sort();
-        stats.kept[event.agent] = kept;
-        if (removed.length > 0) stats.pruned[event.agent] = removed;
-        // 每个 agent 的首次请求完整记日志：宿主实际提供什么，是白名单据以校准的地面事实，
-        // 漂移必须在某处可见。
-        if (!loggedSets.has(event.agent)) {
-          loggedSets.add(event.agent);
-          logger.info("护栏：已记录该 agent 的工具集", {
+        // 宿主实际提供的工具集是白名单据以校准的地面事实，漂移必须可见：
+        // 每次裁剪都报一条（工具名会变，但只在真剪掉东西时才说）。
+        if (removed.length > 0) {
+          logger.warn("护栏：模型请求前已裁剪工具", {
             agent: event.agent,
             role: policy.role,
             offered: present,
             removed,
-            kept,
           });
-        } else if (removed.length > 0) {
-          logger.warn("护栏：模型请求前已裁剪工具", {
-            agent: event.agent,
-            role: policy.role,
-            removed,
-            kept,
-          });
-        } else {
         }
         const system = event.system;
         if (Array.isArray(system) && !system.some((part) => part.text?.includes(NOTICE_MARKER))) {

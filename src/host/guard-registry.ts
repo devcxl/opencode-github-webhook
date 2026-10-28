@@ -30,7 +30,7 @@ export function guardFor(directory: string | undefined): Guard | undefined {
 }
 
 function emptyStats(): GuardStats {
-  return { kept: {}, pruned: {}, blocked: 0, blockedReasons: {}, rejectedAsks: 0, hardened: [], missingAgents: [] };
+  return { blocked: 0, blockedReasons: {}, rejectedAsks: 0, missingAgents: [] };
 }
 
 /** 累加各 guard 的计数，并合并按 agent 记录的映射。 */
@@ -43,9 +43,6 @@ export function guardSnapshot(): GuardStats {
     for (const [reason, count] of Object.entries(stats.blockedReasons)) {
       total.blockedReasons[reason] = (total.blockedReasons[reason] ?? 0) + count;
     }
-    for (const [agent, tools] of Object.entries(stats.kept)) total.kept[agent] = tools;
-    for (const [agent, tools] of Object.entries(stats.pruned)) total.pruned[agent] = tools;
-    for (const agent of stats.hardened) if (!total.hardened.includes(agent)) total.hardened.push(agent);
     for (const agent of stats.missingAgents) if (!total.missingAgents.includes(agent)) total.missingAgents.push(agent);
   }
   return total;

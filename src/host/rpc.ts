@@ -55,14 +55,10 @@ const statusOutput = z.object({
   guard: z.object({
     /** 已注册 hook 的 location（每 location 一个 guard，这里为 daemon 聚合）。 */
     locations: z.array(z.string()),
-    hardened: z.array(z.string()),
     missingAgents: z.array(z.string()),
     blocked: z.number(),
     blockedReasons: z.record(z.string(), z.number()),
     rejectedAsks: z.number(),
-    /** 裁剪后每个 agent 实际拿到的工具：白名单据以校准的快照。 */
-    kept: z.record(z.string(), z.array(z.string())),
-    pruned: z.record(z.string(), z.array(z.string())),
   }),
   budget: z.object({
     day: z.string(),

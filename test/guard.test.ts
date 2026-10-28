@@ -115,7 +115,6 @@ describe("guard: agent hardening", () => {
 
     expect(logged("error", "无法加固")).toBe(true);
     expect(guard.stats().missingAgents).toEqual(["gh-implement"]);
-    expect(guard.stats().hardened).toEqual(["gh-review", "gh-triage"]);
   });
 });
 
@@ -130,16 +129,15 @@ describe("guard: tool pruning before the model request", () => {
 
     await context(event);
 
-    // 第一次请求会被完整度量：host 提供了什么，policy 又放行什么。
-    expect(logged("info", "已记录该 agent 的工具集")).toBe(true);
+    // 真正发生裁剪时才报：派生的工具面（offered）与被剪掉的都在同一行里，可据此校准白名单。
     expect(Object.keys(event.tools).sort()).toEqual(["glob", "grep", "read"]);
-    expect(guard.stats().kept["gh-review"]).toEqual(["glob", "grep", "read"]);
-    expect(guard.stats().pruned["gh-review"]).toEqual(["shell", "webfetch", "execute", "task"]);
-
-    // 之后的请求改用 warn 行再说一遍（info 行只出现一次）。
-    const second: GuardSessionContext = { agent: "gh-review", system: [], tools: { read: {}, shell: {} } };
-    await context(second);
     expect(logged("warn", "已裁剪工具")).toBe(true);
+    expect(guard.stats().blocked).toBe(0);
+
+    // 一次无需裁剪的请求不该产生告警。
+    const second: GuardSessionContext = { agent: "gh-review", system: [], tools: { read: {} } };
+    await context(second);
+    expect(Object.keys(second.tools)).toEqual(["read"]);
   });
 
   test("a partial event must never break the session it is protecting", async () => {
@@ -149,7 +147,6 @@ describe("guard: tool pruning before the model request", () => {
     const partial = { agent: "gh-review" } as unknown as GuardSessionContext;
 
     expect(() => context(partial)).not.toThrow();
-    expect(guard.stats().kept["gh-review"]).toEqual([]);
     expect(logged("error", "context hook 失败")).toBe(false);
 
     const missingSystem = { agent: "gh-triage", tools: { read: {}, webfetch: {} } } as unknown as GuardSessionContext;
@@ -301,8 +298,6 @@ describe("guard registry: one view for the whole daemon", () => {
     const snapshot = guardSnapshot();
     expect(guardLocations().sort()).toEqual(["/tmp/opencode/t10/locA", "/tmp/opencode/t10/worktrees/job-1"]);
     expect(snapshot.blocked).toBe(1);
-    expect(snapshot.kept["gh-review"]).toEqual(["read"]);
-    expect(snapshot.pruned["gh-review"]).toEqual(["shell"]);
 
     unregisterGuard("/tmp/opencode/t10/locA");
     expect(guardLocations()).toEqual(["/tmp/opencode/t10/worktrees/job-1"]);

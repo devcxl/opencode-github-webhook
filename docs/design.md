@@ -353,7 +353,7 @@ route(label=ready) → 授权校验（§8.1）→ 若无 issue_state.intent 先�
    真机量到的实际工具面（本版本）：`edit glob grep question read shell skill subagent webfetch websearch write execute`。
    - review / triage 保留：`read grep glob`（+白名单里的 `list find`，本版本不存在）——剥掉 `write/edit/shell/webfetch/websearch/question/skill/subagent/execute`；
    - implement 保留：`read grep glob edit write shell`——仍剥掉 `webfetch/websearch`（联网）、`question`（无人可答）、`execute`（代码模式）。
-   - 首个模型请求就生效（钩子在 setup 注册，早于任何会话；真机验证：三个 agent 各有一条 `护栏：已记录该 agent 的工具集` 日志）。
+   - 首个模型请求就生效（钩子在 setup 注册，早于任何会话）；裁剪发生时打一条 `护栏：模型请求前已裁剪工具`，带上宿主实际提供的 `offered` 与被剪掉的 `removed`。
 3. `tool.hook("execute.before")`：按策略判定单次调用，命中即**抛错并记 warn**（`secret-path` / `secret-in-command` / `command:<模式>` / `outside-workspace`）——
    敏感路径（`.env`/密钥/SSH/AWS/gh 配置/netrc，`.env.example` 等模板除外）、外联与凭据导出命令
    （`curl wget nc socat telnet ssh scp rsync ftp /dev/tcp git push gh auth token printenv`）、以及写到工作树之外的写操作。
