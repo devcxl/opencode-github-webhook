@@ -162,7 +162,8 @@ test/                          # bun test：签名向量、路由表、投递接
 
 ```sql
 deliveries(delivery_id TEXT PRIMARY KEY, event TEXT, action TEXT, repo TEXT,
-           hook_id TEXT, sender TEXT, received_at INTEGER, outcome TEXT);  -- accepted|duplicate|rejected|ignored
+           hook_id TEXT, sender TEXT, received_at INTEGER, outcome TEXT,
+           via TEXT);  -- outcome: accepted|duplicate|rejected|ignored；via: http|forward（v3，回答"哪条入口还在用"）
 
 jobs(id TEXT PRIMARY KEY, delivery_id TEXT, kind TEXT, repo TEXT, target_number INTEGER, head_sha TEXT,
      dedupe_key TEXT NOT NULL, priority INTEGER, status TEXT NOT NULL,
