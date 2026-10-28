@@ -1,21 +1,29 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import {
+  applyMigrations,
+  assertSchemaMatches,
+  baselineExistingDatabase,
+  createStoreDatabase,
+  hasMigrationsTable,
+} from "./migrations.ts";
 
 /**
- * store 的入口：打开/创建 SQLite 库并保证 schema 到位（design §4）。
+ * 历史 DDL —— **drizzle 接管之前**本仓库建库用的手写 schema（schema v1，2026-10 之前）。
  *
- * Schema v1 —— design §4：deliveries / jobs / job_events 从 M0 起就在用；budget / issue_state
- * 也在这里声明，因为 store 是一个整体迁移单元，它们从 M2/M3 起才写入。
+ * 它现在只做三件事：① 给老库补齐缺失的表时说明"老库长什么样"；② 作为
+ * `test/store-schema.test.ts` 的比对基准，证明 drizzle 的 schema 定义与历史形状**逐列一致**
+ * ——这是给老库打基线的前提；③ 新库不再用它建，由 `drizzle/` 里的迁移产物建。
  *
- * 这份手写 DDL 与 `src/store/schema.ts`（drizzle 版）必须产出**同一张表**——
- * `test/store-schema.test.ts` 逐列比对两者。drizzle 的 `.primaryKey()` 必定带 NOT NULL，
- * 所以这里的主键列也写明 not null：SQLite 的 `TEXT PRIMARY KEY` 并不隐含 NOT NULL，
- * 不写明的话 NULL 主键会被放行（而 NULL 在唯一索引里互不相等，能插进多行）。
- * 这是一次收紧：主键为 NULL 本来就只能是 bug。
+ * 注意它与初始迁移等价：所以老库收敛完就能安全地打基线——基线之后迁移器认为初始迁移
+ * 已经做过，不会去撞"表已存在"。
+ *
+ * 保留的细节：drizzle 的 `.primaryKey()` 必定带 NOT NULL，所以这里的主键列也写明 not null；
+ * SQLite 的 `TEXT PRIMARY KEY` 并不隐含 NOT NULL，不写明的话 NULL 主键会被放行
+ * （而 NULL 在唯一索引里互不相等，能插进多行）。这是一次收紧：主键为 NULL 本来就只能是 bug。
  */
-const MIGRATIONS: readonly string[] = [
-  `
+export const LEGACY_SCHEMA_SQL = `
   create table if not exists deliveries (
     delivery_id text primary key not null,
     event       text,
@@ -82,27 +90,91 @@ const MIGRATIONS: readonly string[] = [
     primary key (repo, number)
   );
 
-  `,
-];
+  `;
+
+/**
+ * 存储不可用：库打不开、迁移失败、或库的形状与 schema 对不上。
+ *
+ * 单独一个错误类型，是为了让插件能**降级启动**：存储坏了不该让插件整个加载失败——
+ * 护栏（design §8.2）必须继续工作，那是安全能力，不是功能（见 `src/host/plugin.ts`）。
+ */
+export class StorageUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "StorageUnavailableError";
+  }
+}
 
 /**
  * 打开（必要时创建）数据库：先建出父目录，开 WAL 与 5s busy_timeout（多实例共享同一个库），
- * 再跑迁移。
+ * 再把 schema 带到当前状态。
+ *
+ * 失败一律抛 `StorageUnavailableError`，并且不留下一只开着的句柄。
  */
 export function openDatabase(path: string): Database {
   mkdirSync(dirname(path), { recursive: true });
-  const db = new Database(path, { create: true });
-  db.exec("pragma journal_mode = wal");
-  db.exec("pragma busy_timeout = 5000");
-  applyMigrations(db);
+  let db: Database | undefined;
+  try {
+    db = new Database(path, { create: true });
+    db.exec("pragma journal_mode = wal");
+    db.exec("pragma busy_timeout = 5000");
+    bringSchemaUpToDate(db);
+  } catch (error) {
+    db?.close();
+    throw new StorageUnavailableError(
+      `存储不可用（${path}）：${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
   return db;
 }
 
-/** 按序执行建表语句，随后做那些需要判断当前 schema 的列迁移。 */
-function applyMigrations(db: Database): void {
-  for (const migration of MIGRATIONS) db.exec(migration);
-  migrateJobWorktreeColumn(db);
-  migrateDeliveryViaColumn(db);
+/**
+ * 把库带到当前 schema。三条路径：
+ *
+ * 1. **新库**（一张表都没有）→ 迁移器按 `drizzle/` 里的迁移产物建表。
+ * 2. **老库**（有自己的表，但没有迁移记账表）→ 先补齐历史列（`worktree` → `directory`、
+ *    补 `deliveries.via`），再校验形状，最后给初始迁移打基线——基线之后迁移器认为初始
+ *    迁移已经做过，不会去撞"表已存在"。
+ * 3. **迁移器管过的库**（有记账表）→ 迁移器直接往前推。
+ */
+function bringSchemaUpToDate(db: Database): void {
+  const store = createStoreDatabase(db);
+
+  if (hasMigrationsTable(db)) {
+    applyMigrations(store);
+    return;
+  }
+
+  if (hasUserTables(db)) {
+    // 老库：收敛形状 → 校验 → 打基线。顺序不能换——基线是"这份库已经是初始迁移的形状"
+    // 这句话的书面形式，形状没对齐就记账，等于把错误固化下来。
+    //
+    // 收敛做三件事：① 用老库 DDL 补齐**缺失的表与索引**（`create table if not exists`
+    // 对已有的表是空操作，所以不会碰老数据）；② 补齐历史列；③ 校验形状。
+    db.exec(LEGACY_SCHEMA_SQL);
+    migrateJobWorktreeColumn(db);
+    migrateDeliveryViaColumn(db);
+    assertSchemaMatches(store);
+    baselineExistingDatabase(store);
+  }
+
+  applyMigrations(store);
+}
+
+/**
+ * 库里有没有"自己的表"。判据是：存在一张既不是 sqlite 内置、也不是迁移记账表的表。
+ *
+ * 不能只看某一张具体的表——老库可能只有 `jobs`（测试里的升级 fixture 就是这样），
+ * 那样就会被误判成新库，然后迁移器去建已经存在的表，直接失败。
+ */
+function hasUserTables(db: Database): boolean {
+  const row = db
+    .query(
+      "select 1 from sqlite_master where type = 'table' and name not like 'sqlite_%' and name <> '__drizzle_migrations' limit 1",
+    )
+    .get();
+  return row !== null;
 }
 
 /**

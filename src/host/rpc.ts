@@ -69,6 +69,11 @@ const statusOutput = z.object({
     usd: z.number(),
     byKind: z.record(z.string(), z.object({ runs: z.number(), tokens: z.number(), usd: z.number() })),
   }),
+  /** 存储是否可用。不可用时其余字段是空的，错误原因在这里。 */
+  storage: z.object({
+    available: z.boolean(),
+    error: z.string().nullable(),
+  }),
 });
 
 /** `pause`/`resume` 的输出：操作后 worker 的暂停状态。 */
@@ -136,6 +141,7 @@ export async function registerControlPlane(options: {
         channel: options.channel.status(),
         guard: { locations: guardLocations(), ...guardSnapshot() },
         budget: budgetSummary(db, budgetDay(now())),
+        storage: { available: true, error: null },
       }),
       pause: async () => {
         loop.pause();
@@ -157,6 +163,64 @@ export async function registerControlPlane(options: {
   } catch (error) {
     // receiver 与 worker 才是关键路径，控制面注册失败不该影响它们。
     logger.error("控制面：注册失败，继续运行但无控制面", { error });
+    return null;
+  }
+}
+
+/**
+ * 降级控制面：存储不可用时仍然注册，让操作者能通过 `status` 看到"为什么坏了"，
+ * 而不是插件整个从 opencode 里消失——护栏还在工作，插件也还在，只是接不了事件。
+ *
+ * 写操作（pause / resume / retry）在这种状态下没有意义，一律报错而不是假装成功。
+ */
+export async function registerDegradedControlPlane(options: {
+  ctx: { rpc: { register: Function } };
+  logger: Logger;
+  config: Config;
+  configPath: string;
+  dbPath: string;
+  /** 存储不可用的原因（`StorageUnavailableError` 的消息）。 */
+  error: string;
+  now?: () => number;
+}): Promise<{ dispose: () => Promise<void> } | null> {
+  const { ctx, logger, config, configPath, dbPath, error } = options;
+  const now = options.now ?? Date.now;
+
+  try {
+    const registration = await ctx.rpc.register(controlDefinition, {
+      status: async () => ({
+        plugin: {
+          id: "github-webhook",
+          listening: false,
+          port: null,
+          paused: false,
+          dryRun: config.dryRun,
+          configPath,
+          dbPath,
+        },
+        queue: { queued: 0, byStatus: {} },
+        ingress: [],
+        recent: [],
+        channel: [],
+        guard: { locations: guardLocations(), ...guardSnapshot() },
+        budget: { day: budgetDay(now()), runs: 0, tokens: 0, usd: 0, byKind: {} },
+        storage: { available: false, error },
+      }),
+      pause: async () => {
+        throw new Error(`存储不可用，无法暂停：${error}`);
+      },
+      resume: async () => {
+        throw new Error(`存储不可用，无法恢复：${error}`);
+      },
+      retry: async (input: { jobId: string }) => {
+        throw new Error(`存储不可用，无法重试 ${input.jobId}：${error}`);
+      },
+    }) as { dispose: () => Promise<void> };
+
+    logger.info("控制面：已注册（降级模式，存储不可用）", { rpcId: controlDefinition.id, error });
+    return { dispose: () => registration.dispose() };
+  } catch (registrationError) {
+    logger.error("控制面：降级注册失败", { error: registrationError });
     return null;
   }
 }

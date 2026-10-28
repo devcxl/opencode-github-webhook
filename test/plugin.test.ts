@@ -97,6 +97,25 @@ describe("plugin assembly", () => {
     resetGuardRegistry();
   });
 
+  test("storage unavailable: the plugin still starts, keeps the guard, and says why", async () => {
+    const dir = tempDir("ghw-plugin-");
+    const configPath = writeConfig(dir);
+    // 一个坏掉的库文件：不是 SQLite，迁移必然失败。
+    writeFileSync(join(dir, "ghw.db"), "definitely not a sqlite database");
+    const location = join(dir, "locA");
+
+    const a = fakeCtx(location, configPath);
+    const dispose = await setup(a.ctx);
+
+    // 护栏是安全能力，存储坏了也不能没有。
+    expect(guardLocations()).toEqual([location]);
+    // 控制面仍然注册，好让操作者看得到"为什么坏了"。
+    expect(a.state.rpcRegistrations).toBe(1);
+    expect(processState().daemon).toBeDefined();
+
+    await dispose();
+  });
+
   test("one daemon per process, one guard per location, one clean teardown", async () => {
     const dir = tempDir("ghw-plugin-");
     const configPath = writeConfig(dir);

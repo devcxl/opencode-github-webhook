@@ -6,7 +6,7 @@ import type { ForwardChannel } from "../src/host/forward-channel.ts";
 import { registerGuard, resetGuardRegistry } from "../src/host/guard-registry.ts";
 import { resetProcessState } from "../src/host/process-state.ts";
 import { createReceiver } from "../src/host/receiver.ts";
-import { registerControlPlane } from "../src/host/rpc.ts";
+import { registerControlPlane, registerDegradedControlPlane } from "../src/host/rpc.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**
@@ -133,8 +133,45 @@ describe("control plane status", () => {
 
     expect(output.guard).toMatchObject({ blocked: 2, rejectedAsks: 1, blockedReasons: { "secret-path": 2 } });
     expect(output.guard.locations).toEqual(["/tmp/opencode/t10/locA"]);
+    expect(output.storage).toEqual({ available: true, error: null });
     resetGuardRegistry();
     await control!.dispose();
     db.close();
+  });
+
+  test("a degraded control plane reports why storage is unavailable", async () => {
+    resetProcessState();
+    const config = validateConfig({ listen: { secret: "test-secret", port: 0 }, repos: { "devcxl/xxxxxxxx": {} } });
+
+    let captured: Record<string, (input?: unknown) => Promise<unknown>> = {};
+    const ctx = {
+      rpc: {
+        async register(_definition: unknown, handlers: Record<string, (input?: unknown) => Promise<unknown>>) {
+          captured = handlers;
+          return { dispose: async () => {} };
+        },
+      },
+    };
+    const control = await registerDegradedControlPlane({
+      ctx,
+      logger,
+      config,
+      configPath: "/tmp/ghw-config.json",
+      dbPath: "/tmp/ghw.db",
+      error: "存储不可用（/tmp/ghw.db）：迁移失败",
+    });
+
+    const output = (await captured.status!({})) as Record<string, any>;
+    expect(output.storage).toEqual({ available: false, error: "存储不可用（/tmp/ghw.db）：迁移失败" });
+    // 其余字段是空的，但不能缺——消费者不该区分"没有数据"和"字段不存在"。
+    expect(output.queue).toEqual({ queued: 0, byStatus: {} });
+    expect(output.recent).toEqual([]);
+    expect(output.guard.locations).toEqual([]);
+
+    // 写操作没有意义：一律报错，而不是假装成功。
+    await expect(captured.pause!({})).rejects.toThrow(/存储不可用/);
+    await expect(captured.retry!({ jobId: "job-1" })).rejects.toThrow(/存储不可用/);
+
+    await control!.dispose();
   });
 });

@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { openDatabase } from "../src/store/db.ts";
+import { LEGACY_SCHEMA_SQL, StorageUnavailableError, openDatabase } from "../src/store/db.ts";
+import { initialMigration } from "../src/store/migrations.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**
- * 迁移契约：openDatabase 无论是面对全新文件还是升级前的旧文件，都必须产出当前 schema，且不丢数据行。
+ * 迁移契约：openDatabase 面对三种库，都必须产出当前 schema，且不丢数据行。
+ *
+ * 1. 全新文件 → 迁移器按迁移产物建表；
+ * 2. drizzle 接管之前的老库 → 补齐历史列、给初始迁移打基线（**不重建表**，行必须还在）；
+ * 3. 形状不对的库 → 明确报错（StorageUnavailableError），绝不静默记账。
+ *
  * worktree → directory 重命名是第一个自身不幂等的迁移，因此由一次列检查守卫——这里就钉住这道守卫。
  */
 
@@ -84,5 +90,87 @@ describe("database migrations", () => {
     const again = openDatabase(path);
     expect(columnsOf(again)).toContain("directory");
     again.close();
+  });
+
+  test("a fresh database is created by the migration, and the migration is recorded", () => {
+    const db = openDatabase(tempDbPath());
+
+    const tables = (db.query("select name from sqlite_master where type = 'table' order by name").all() as {
+      name: string;
+    }[]).map((row) => row.name);
+    expect(tables).toEqual(["__drizzle_migrations", "budget", "deliveries", "issue_state", "job_events", "jobs"]);
+
+    const recorded = db.query("select hash, created_at from __drizzle_migrations").all() as {
+      hash: string;
+      created_at: number;
+    }[];
+    const initial = initialMigration();
+    expect(recorded).toHaveLength(1);
+    expect(initial).not.toBeNull();
+    expect(recorded[0]!.hash).toBe(initial!.hash);
+    expect(recorded[0]!.created_at).toBe(initial!.createdAt);
+
+    db.close();
+  });
+
+  test("a legacy database is baselined, not rebuilt: rows and columns survive", () => {
+    const path = tempDbPath();
+    const old = new Database(path, { create: true });
+    old.exec(LEGACY_SCHEMA_SQL);
+    old.exec("alter table jobs rename column directory to worktree"); // 回到 v1 的列名
+    old.run(
+      `insert into jobs (id, kind, repo, target_number, dedupe_key, priority, status, payload, session_id, worktree, created_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        "job-legacy",
+        "triage",
+        "devcxl/xxxxxxxx",
+        11,
+        "triage:devcxl/xxxxxxxx#11@hash",
+        10,
+        "succeeded",
+        "{}",
+        "ses_1",
+        "/tmp/scratch",
+        1_700_000_000_000,
+      ],
+    );
+    old.close();
+
+    const db = openDatabase(path);
+
+    // 老列改名到位，行还在。
+    expect(columnsOf(db)).toContain("directory");
+    expect(columnsOf(db)).not.toContain("worktree");
+    const row = db.query("select session_id, directory from jobs where id = 'job-legacy'").get() as {
+      session_id: string;
+      directory: string;
+    };
+    expect(row).toEqual({ session_id: "ses_1", directory: "/tmp/scratch" });
+
+    // 基线：初始迁移被记成"已应用"，所以迁移器没有去重建表（表都在，数据也在）。
+    const recorded = db.query("select count(*) as n from __drizzle_migrations").get() as { n: number };
+    expect(recorded.n).toBe(1);
+
+    db.close();
+  });
+
+  test("a database whose shape contradicts the schema is refused, not baselined", () => {
+    const path = tempDbPath();
+    const broken = new Database(path, { create: true });
+    broken.exec(LEGACY_SCHEMA_SQL);
+    broken.exec("alter table deliveries drop column reason"); // 少一列，且补不回来
+    broken.close();
+
+    expect(() => openDatabase(path)).toThrow(StorageUnavailableError);
+  });
+
+  test("a broken migration bookkeeping table makes storage unavailable", () => {
+    const path = tempDbPath();
+    const broken = new Database(path, { create: true });
+    broken.exec("create table __drizzle_migrations (nonsense text)");
+    broken.close();
+
+    expect(() => openDatabase(path)).toThrow(StorageUnavailableError);
   });
 });

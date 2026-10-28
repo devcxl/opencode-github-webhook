@@ -2,6 +2,7 @@
  * 插件装配层：每个 location 的 setup 在此读配置、解析凭证；第一个 location 负责搭起 daemon
  * （数据库、worker 泵、HTTP 入口、转发通道、控制面 RPC），其余 location 只注册本地的 guard。
  */
+import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
 import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../config.ts";
@@ -12,7 +13,7 @@ import { createLogger } from "../log.ts";
 import type { BotSessionRuntime } from "../session/runtime.ts";
 import { createTextCollector } from "../session/text-collector.ts";
 import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../state.ts";
-import { openDatabase } from "../store/db.ts";
+import { StorageUnavailableError, openDatabase } from "../store/db.ts";
 import { createHandlers } from "../jobs/handlers.ts";
 import { createForwardChannel } from "./forward-channel.ts";
 import { createGuard, type Guard } from "./guard.ts";
@@ -20,7 +21,7 @@ import { guardFor, registerGuard, unregisterGuard } from "./guard-registry.ts";
 import { processState } from "./process-state.ts";
 import { createWorkerLoop } from "./loop.ts";
 import { createReceiver } from "./receiver.ts";
-import { registerControlPlane } from "./rpc.ts";
+import { registerControlPlane, registerDegradedControlPlane } from "./rpc.ts";
 import { createSessionRuntime, type PluginSessionContext } from "./session-runtime.ts";
 
 /** 从配置指定的环境变量读 token；缺失时抛 ConfigError，让插件启动即失败。 */
@@ -113,7 +114,19 @@ export default Plugin.define({
     }
 
     const dbPath = config.store.dbPath ?? defaultDbPath();
-    const db = openDatabase(dbPath);
+
+    // 存储坏了不能让插件整个加载失败：护栏是安全能力，缺了它等于把用户的 session
+    // 裸露在模型与工具面前（design §8.2）。所以这里降级——只起护栏，不接事件，
+    // 并通过控制面把原因报出来（issue #59）。
+    let db: Database | undefined;
+    let storageError: string | null = null;
+    try {
+      db = openDatabase(dbPath);
+    } catch (error) {
+      if (!(error instanceof StorageUnavailableError)) throw error;
+      storageError = error.message;
+      logger.error("插件：存储不可用——只启动护栏，不接事件", { dbPath, error: storageError });
+    }
 
     // 一条常驻的事件订阅：session 域没有读取消息的方法，助手文本只能来自 `session.text.ended`
     // （docs/research §C11）。
@@ -162,50 +175,54 @@ export default Plugin.define({
       denyEnv,
     });
 
-    const receiver = createReceiver({ config, db, logger, secret });
-    const loop = createWorkerLoop({ config, db, logger, handlers });
+    // 存储不可用时，下面这些"接事件、干活"的东西一律不启动。
+    const receiver = db ? createReceiver({ config, db, logger, secret }) : null;
+    const loop = db ? createWorkerLoop({ config, db, logger, handlers }) : null;
     // 第二条入口（ADR 0004）：插件自己持有事件流，于是实时 delivery 既不需要外部转发器，
     // 也不需要上面那个监听端口。
-    const channel = createForwardChannel({ config, db, logger, github, secret, token });
+    const channel = db ? createForwardChannel({ config, db, logger, github, secret, token }) : null;
 
-    receiver.start();
-    loop.start();
-    channel.start();
+    receiver?.start();
+    loop?.start();
+    channel?.start();
 
-    const control = await registerControlPlane({
-      ctx,
-      db,
-      logger,
-      receiver,
-      loop,
-      config,
-      configPath,
-      dbPath,
-      channel,
-    });
+    const control = storageError
+      ? await registerDegradedControlPlane({ ctx, logger, config, configPath, dbPath, error: storageError })
+      : await registerControlPlane({
+          ctx,
+          db: db!,
+          logger,
+          receiver: receiver!,
+          loop: loop!,
+          config,
+          configPath,
+          dbPath,
+          channel: channel!,
+        });
 
     logger.info("插件：github-webhook 就绪", {
       directory,
       configPath,
       dbPath,
       dryRun: config.dryRun,
-      listener: config.listen.enabled ? (receiver.port ?? "unbound") : "disabled",
+      listener: config.listen.enabled ? (receiver?.port ?? "unbound") : "disabled",
       repos: Object.keys(config.repos),
       handlers: Object.keys(handlers),
       forward: config.forward,
-      channel: channel.status(),
+      channel: channel?.status() ?? [],
       guard: guard.stats(),
+      ...(storageError ? { storage: "unavailable" } : {}),
     });
 
     const stop = async () => {
       events.abort();
       await guard?.dispose();
       unregisterGuard(directory);
-      await channel.stop();
+      await channel?.stop();
       if (control) await control.dispose();
-      await loop.stop();
-      receiver.stop();
-      db.close();
+      await loop?.stop();
+      receiver?.stop();
+      db?.close();
       logger.info("插件：github-webhook 已停止", { directory });
       // 最后一步收口文件句柄；只有搭起 daemon 的 location 持有 sink。
       if (processState().logSink === sink) {

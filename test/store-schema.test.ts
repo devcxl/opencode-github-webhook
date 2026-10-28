@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { openDatabase } from "../src/store/db.ts";
+import { LEGACY_SCHEMA_SQL } from "../src/store/db.ts";
 import { applyMigrations, createStoreDatabase } from "../src/store/migrations.ts";
 import { tempDbPath } from "./helpers.ts";
 
 /**
  * 两条建库路径必须产出同一张表：
- * - 手写 DDL（`src/store/db.ts`，当前生产路径）
- * - drizzle 迁移器（`drizzle/` 里的迁移产物，新路径）
+ * - 老库 DDL（`LEGACY_SCHEMA_SQL`：drizzle 接管之前本仓库用的手写 schema）
+ * - drizzle 迁移器（`drizzle/` 里的迁移产物，当前生产路径）
  *
- * 它们并存的每一天，这条测试是唯一的防线：任何一边改了 schema 而另一边没跟上，
- * 这里立刻红。迁移真正接管建库之后（老库接入那一步），这条测试就可以退成"迁移产物
- * 与 schema 定义一致"。
+ * 这条不变量是给老库打基线的前提：基线等于宣称"老库的形状就是初始迁移的形状"，
+ * 这句话必须为真，否则迁移器会跳过建表而库里缺东西。任何一边改了 schema 而另一边
+ * 没跟上，这里立刻红。
  */
 
 /** 表名清单：与 `src/store/schema.ts` 一一对应。 */
@@ -56,6 +56,13 @@ function normalize(sql: string): string {
   return sql.toLowerCase().replace(/[`"']/g, "").replace(/\s+/g, "");
 }
 
+/** 用老库 DDL 建一个库（drizzle 接管之前的形状）。 */
+function legacyDb(): Database {
+  const client = new Database(tempDbPath(), { create: true });
+  client.exec(LEGACY_SCHEMA_SQL);
+  return client;
+}
+
 /** 用 drizzle 迁移器建一个库。 */
 function migratedDb(): Database {
   const client = new Database(tempDbPath(), { create: true });
@@ -67,7 +74,7 @@ function migratedDb(): Database {
 
 describe("schema: 手写 DDL 与 drizzle 迁移器必须产出同一张表", () => {
   test("五张表的每一列都一致（名字、类型、NOT NULL、主键序、默认值）", () => {
-    const hand = openDatabase(tempDbPath());
+    const hand = legacyDb();
     const generated = migratedDb();
 
     for (const table of TABLES) {
@@ -82,7 +89,7 @@ describe("schema: 手写 DDL 与 drizzle 迁移器必须产出同一张表", () 
   });
 
   test("索引一致（名字、唯一性、部分索引标记、列序、定义）", () => {
-    const hand = openDatabase(tempDbPath());
+    const hand = legacyDb();
     const generated = migratedDb();
 
     for (const table of TABLES) {

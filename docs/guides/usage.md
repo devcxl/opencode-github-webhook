@@ -272,7 +272,7 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 
 | method | 作用 |
 | --- | --- |
-| `status` | 队列/最近任务/**入口来源**（`output.ingress`：每入口的投递数与最后时间）/当日预算/**转发通道**（`output.channel`：每仓库 `hookId`/`state`/`received`/`lastEvent`/`lastEventAt`/`lastError`/`staleDeleted`）/护栏（`output.guard`：`blocked`、`blockedReasons`、`rejectedAsks`、`locations`、`missingAgents`） |
+| `status` | 队列/最近任务/**入口来源**（`output.ingress`：每入口的投递数与最后时间）/当日预算/**存储状态**（`output.storage`：不可用时给出原因）/**转发通道**（`output.channel`：每仓库 `hookId`/`state`/`received`/`lastEvent`/`lastEventAt`/`lastError`/`staleDeleted`）/护栏（`output.guard`：`blocked`、`blockedReasons`、`rejectedAsks`、`locations`、`missingAgents`） |
 | `pause` / `resume` | 暂停/恢复取任务（已在跑的 job 不被打断） |
 | `retry {jobId}` | 把 `failed`/`expired`/`skipped` 的任务重新排队 |
 
@@ -301,10 +301,22 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
   很多 provider（尤其本地/免费）**不上报美元成本**，这时只有 token 口径会真正触发——请按你的模型调整 `perJobTokens`/`dailyTokens`。
 - 单任务最多 `maxAttempts` 次（默认 2）：超时或输出不合契约才会重试，重试会带上纠偏提示。
 
+### 7.5 存储与迁移
+
+- 库在 `store.dbPath`（默认 `$XDG_STATE_HOME/opencode-github-webhook/ghw.db`），schema 的真相来源是
+  仓库里的 `src/store/schema.ts`，迁移产物在 `drizzle/`。
+- 插件启动时自动把库带到当前 schema：新库按迁移产物建；**老库**（drizzle 接管之前建的）
+  会先补齐历史列、校验形状，再给初始迁移打基线——所以升级插件不会重建表、不丢数据。
+- 改 schema 的流程：改 `src/store/schema.ts` → `bun run db:generate` → 提交 `drizzle/` 下的产物。
+  迁移在插件启动时执行，记账由迁移器自己做，重复启动幂等。
+- 迁移失败时插件**降级启动**（护栏仍在工作），原因见 `status.storage.error`。
+
 ## 8. 故障排查
 
 | 症状 | 原因 | 处置 |
 | --- | --- | --- |
+| 插件起来了但什么事件都不接 | 存储不可用（库打不开或迁移失败）：插件**降级启动**——护栏照常工作，但接收器/worker/转发通道都不启动 | 看 `status.storage.error`；多数情况是库文件损坏或目录不可写。修好后重启；实在不行删掉 `ghw.db` 重来（会丢历史任务记录，GitHub 上的评论/标签/PR 不受影响） |
+| `status.storage.available` 是 `false` | 同上：存储不可用，插件只起护栏 | 同上。注意此时 `pause`/`resume`/`retry` 会直接报错——没有库就没有队列可操作 |
 | 事件静默丢失（转发器显示 2xx 但插件没收到） | `gh webhook forward --url` 写了 `localhost` → IPv6 | 改成 `http://127.0.0.1:8080/webhook` |
 | 插件没在监听 | 端口被占（`ghw.log` 里会有 `接收器：绑定失败，将重试` 重试日志） | 换 `listen.port`，或先腾出端口；`status.plugin.listening` 应为 `true` |
 | 什么写回都没有 | `dryRun` 默认 `true` | 看日志里的 `dry run` 行（如 `作业：dry run，评审未发布` / `写回：dry run，未推送 branch、未开 PR`），确认后改 `false` |

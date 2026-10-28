@@ -182,6 +182,11 @@ issue_state(repo TEXT, number INTEGER, intent TEXT, confidence REAL, body_hash T
 - **多实例安全**：插件可能同时存在多个实例（每 location 一个），所以队列领取必须原子：
   `UPDATE jobs SET status='running', started_at=? WHERE id=(SELECT id FROM jobs WHERE status='queued' ORDER BY priority DESC, created_at LIMIT 1) RETURNING *`（单语句，靠 SQLite 的写锁保证只有一个实例领到）。
 - 不变式：`deliveries` 与 `jobs` 的插入在同一事务内；`status` 只允许 §9 的迁移。
+- **schema 的真相来源**：`src/store/schema.ts`（drizzle 定义）。迁移产物在 `drizzle/`，
+  由 `bun run db:generate` 生成、由运行时迁移器执行（`src/store/migrations.ts`）。
+  老库（drizzle 接管之前建的）走"补齐历史列 → 校验形状 → 给初始迁移打基线"三步，
+  基线之后迁移器认为初始迁移已做，不会去撞"表已存在"。详见 ADR 0006。
+- **存储不可用时插件降级启动**：护栏照常工作，只是不接事件；原因通过控制面 `status.storage` 暴露。
 
 ---
 
