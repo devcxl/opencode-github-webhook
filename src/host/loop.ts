@@ -58,13 +58,6 @@ export function createWorkerLoop(options: {
 
     const jobLogger = logger.child({ jobId: job.id, kind: job.kind, repo: job.repo });
     jobLogger.info("作业：已领取", { targetNumber: job.targetNumber, attempts: job.attempts });
-    jobLogger.debug("作业：领取细节", {
-      targetNumber: job.targetNumber,
-      dedupeKey: job.dedupeKey,
-      priority: job.priority,
-      attempts: job.attempts,
-      deliveryId: job.deliveryId,
-    });
     appendJobEvent(db, job.id, "claimed", `attempt ${job.attempts}`, now());
 
     try {
@@ -74,23 +67,12 @@ export function createWorkerLoop(options: {
       // 预算停止正相反 —— 重试还会再超，只会多花钱（实测见过）—— 所以只有超时才重试（design §9.3）。
       const retryable = outcome.status === "expired" && (outcome.reason ?? "").startsWith("session-timeout");
       if (retryable && job.attempts < config.limits.maxAttempts) {
-        jobLogger.debug("作业：判定可重试，重新排队", {
-          attempts: job.attempts,
-          maxAttempts: config.limits.maxAttempts,
-          reason: outcome.reason,
-        });
         rescheduleJob(db, job.id, `retry after ${outcome.reason ?? "timeout"} (attempt ${job.attempts})`);
         appendJobEvent(db, job.id, "requeued", outcome.reason ?? "timeout", now());
         jobLogger.warn("作业：超时后重新排队", { attempts: job.attempts, reason: outcome.reason });
         return true;
       }
       if (outcome.status === "expired") {
-        jobLogger.debug("作业：不重试本次超时", {
-          attempts: job.attempts,
-          maxAttempts: config.limits.maxAttempts,
-          reason: outcome.reason,
-          why: retryable ? "attempts-exhausted" : "non-retryable-timeout",
-        });
       }
 
       finishJob(
@@ -141,7 +123,6 @@ export function createWorkerLoop(options: {
       stopping = false;
       running = true;
       const recovery = recoverStaleRunning(db, { now: now() });
-      logger.debug("worker：回收扫描完成", { ...recovery, concurrency: config.limits.concurrency });
       if (recovery.requeued > 0 || recovery.failed > 0) {
         logger.info("worker：已回收上次运行遗留的陈旧 job", { ...recovery });
       }
@@ -152,7 +133,6 @@ export function createWorkerLoop(options: {
     /** 停止泵，并触发 AbortSignal 让正在执行的 handler 中止；等泵循环退出后才返回。 */
     async stop() {
       stopping = true;
-      logger.debug("worker：正在停止", { inFlight: running });
       abort.abort();
       while (running) await sleep(10);
     },
@@ -161,11 +141,9 @@ export function createWorkerLoop(options: {
     },
     pause() {
       paused = true;
-      logger.debug("worker：已暂停领取新 job");
     },
     resume() {
       paused = false;
-      logger.debug("worker：已恢复领取 job");
     },
     get paused() {
       return paused;

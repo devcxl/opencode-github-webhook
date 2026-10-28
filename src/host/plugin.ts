@@ -154,7 +154,7 @@ export default Plugin.define({
       botAgents: config.agents,
     });
     const github = createGitHubClient({ apiBase: config.github.apiBase, token, logger });
-    const writes = createWriteQueue({ minIntervalMs: config.limits.writeMinIntervalMs, logger });
+    const writes = createWriteQueue({ minIntervalMs: config.limits.writeMinIntervalMs});
 
     // 护栏层（design §8.2）在任何东西能建 session 之前注册，所以 job 的第一次模型请求就已经在
     // 裁剪过的工具集与调用闸门之下运行。

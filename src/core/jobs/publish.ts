@@ -126,16 +126,10 @@ async function postCommentOnce(
   const marker = commentMarker(input.jobId, input.label);
   const existing = await listIssueComments(deps.github, { repo: input.repo, number: input.number });
   if (hasCommentMarker(existing, marker)) {
-    deps.logger.debug("写回：评论已存在，跳过发送", {
-      repo: input.repo,
-      number: input.number,
-      jobId: input.jobId,
-      label: input.label,
-    });
     return false;
   }
 
-  await deps.writes.run(`${input.label}:${input.repo}#${input.number}`, () =>
+  await deps.writes.run(() =>
     createIssueComment(deps.github, {
       repo: input.repo,
       number: input.number,
@@ -178,12 +172,6 @@ export function createPublisher(deps: PublishDeps): Publisher {
       // 一条 branch 只开一个 PR：崩溃后重跑不能开出第二个。
       const existing = await findOpenPullRequest(deps.github, { repo: input.repo, head: input.branch });
       if (existing) {
-        deps.logger.debug("写回：branch 已有打开的 PR，跳过推送", {
-          repo: input.repo,
-          branch: input.branch,
-          issue: input.issueNumber,
-          pr: existing.number,
-        });
         deps.logger.info("写回：该 branch 已有打开的 PR", { repo: input.repo, pr: existing.number });
         return { outcome: "pr-exists", prUrl: existing.htmlUrl };
       }
@@ -196,21 +184,10 @@ export function createPublisher(deps: PublishDeps): Publisher {
         return { outcome: "dry-run" };
       }
 
-      deps.logger.debug("写回：开始推送 branch", {
-        repo: input.repo,
-        branch: input.branch,
-        issue: input.issueNumber,
-        commits: input.commits,
-      });
-      const pushed = await deps.push({ repo: input.repo, branch: input.branch });
-      deps.logger.debug("写回：branch 已推送", {
-        repo: input.repo,
-        branch: input.branch,
-        pushed: pushed.pushed,
-      });
+      await deps.push({ repo: input.repo, branch: input.branch });
 
       const body = buildPullRequestBody(input);
-      const pr = await deps.writes.run(`pull-request:${input.repo}:${input.branch}`, () =>
+      const pr = await deps.writes.run(() =>
         createDraftPullRequest(deps.github, {
           repo: input.repo,
           title: `#${input.issueNumber} ${input.issueTitle}`,

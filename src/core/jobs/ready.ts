@@ -91,26 +91,10 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
     if (!allowlisted) {
       permission = await getCollaboratorPermission(deps.github, job.repo, actor);
       if (!repoConfig.ready.allowedPermissions.includes(permission as RepoPermission)) {
-        logger.debug("作业：ready 的 actor 未获授权，跳过", {
-          repo: job.repo,
-          issue: issueNumber,
-          jobId: job.id,
-          actor,
-          permission,
-          allowed: repoConfig.ready.allowedPermissions,
-        });
         return { status: "skipped", reason: `actor-not-authorized:${actor}:${permission}` };
       }
     }
     phase("authorized", `${actor} (${permission})`);
-    logger.debug("作业：ready 授权判定", {
-      repo: job.repo,
-      issue: issueNumber,
-      jobId: job.id,
-      actor,
-      allowlisted,
-      permission,
-    });
 
     const bodyHash = issueBodyHash(issue.title, issue.body);
     const scratch = await deps.scratchDir({ repo: job.repo });
@@ -159,15 +143,6 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
       );
     }
     phase("intent", `${classification.intent} (${classification.confidence}, reused=${classification.reused})`);
-    logger.debug("作业：ready 按意图分流", {
-      repo: job.repo,
-      issue: issueNumber,
-      jobId: job.id,
-      intent: classification.intent,
-      confidence: classification.confidence,
-      reused: classification.reused,
-      path: classification.intent === "question" ? "reply" : "implement",
-    });
 
     // 当日额度已经用完时，连 checkout 都不去取。
     const capped = await precheckDailyCap(
@@ -269,16 +244,11 @@ export function createReadyHandler(deps: ReadyJobDeps): JobHandler {
 
       const existing = await listIssueComments(deps.github, { repo: job.repo, number: issueNumber });
       if (hasCommentMarker(existing, marker)) {
-        logger.debug("作业：ready 答复已存在，跳过", {
-          repo: job.repo,
-          issue: issueNumber,
-          jobId: job.id,
-        });
         phase("comment-already-present");
         return { status: "succeeded", reason: "already-answered", sessionId, directory: workspace.path };
       }
 
-      await deps.writes.run(`reply:${job.repo}#${issueNumber}`, () =>
+      await deps.writes.run(() =>
         createIssueComment(deps.github, { repo: job.repo, number: issueNumber, body }),
       );
       phase("comment-posted");

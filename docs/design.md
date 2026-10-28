@@ -413,7 +413,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 ### 9.1 加载、激活与端口
 
 - **加载时机**（C4/E-6）：location 被"使用"时加载 —— plugin/agent 查询会触发，发 prompt 也会触发；**建会话本身不触发**。⇒ 第一个实例通常来自你的 TUI；每个工作树也会带来一个实例。
-- **实例数量与成本**：每个**新 location** 都会带来一个实例（`setup` 跑一次，含 hook/transform 注册）。因此 `setup` 必须**廉价且幂等**，并尽量复用 location：review/implement 每任务一个 worktree（一次性），triage 用**按仓库稳定的 scratch 目录**。端口被占时不阻塞；绑定失败只在前两次记 `warn`，之后降 `debug`。
+- **实例数量与成本**：每个**新 location** 都会带来一个实例（`setup` 跑一次，含 hook/transform 注册）。因此 `setup` 必须**廉价且幂等**，并尽量复用 location：review/implement 每任务一个 worktree（一次性），triage 用**按仓库稳定的 scratch 目录**。端口被占时不阻塞；绑定失败只在前两次记 `warn`，之后不再重复刷屏。
 - **端口重试退避**：bind-or-skip 的重试间隔从 1.5s 指数退避到 60s 上限，避免大量实例长期空转轮询（E-6 观察到实例常驻）。
 - **护栏激活闸门**（§5.2）：创建会话后，对该 location 查询 `GET /api/plugin?location[directory]=<wt>` 直到本插件 active 再 prompt。C16 表明首次 prompt 本身也会触发加载、且 hook 在注册后求值，但闸门把"护栏已就位"从**观测到的行为**变成**确定性前置条件**，代价约 0.4s/新目录。fail-closed。
 - **卸载/清理**：`setup` 返回的 cleanup 负责 `clearInterval` + `srv.stop(true)` + 关闭 DB + 中断本实例正在等待的 session。**排队/运行中的任务保留在 SQLite 里**，由下次加载的实例继续（§9.3）。
@@ -473,7 +473,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 
 ## 10. 可观测性与可回滚
 
-- **结构化日志**（JSON 单行）：信封恒为 `{ts, level, msg}`；其余字段随调用点而定（全部 camelCase，值为 `undefined` 的字段不输出），常见的有 `repo`、`event`、`action`、`deliveryId`、`jobId`、`kind`、`targetNumber`、`sessionID`、`status`、`reason`、`outcome`、`error`、`agent`、`tool`；token/secret 全局脱敏。
+- **结构化日志**（JSON 单行，`level ∈ info|warn|error`）：没有 `debug` 级别——逐动作的 debug 行在 #58 中被删除，排障主线索是 `job_events` 的阶段时间线。信封恒为 `{ts, level, msg}`；其余字段随调用点而定（全部 camelCase，值为 `undefined` 的字段不输出），常见的有 `repo`、`event`、`action`、`deliveryId`、`jobId`、`kind`、`targetNumber`、`sessionID`、`status`、`reason`、`outcome`、`error`、`agent`、`tool`；token/secret 全局脱敏。
 - **日志默认落盘**：同一份脱敏后的 JSON 行既写 stdout，也追加到 `<状态目录>/ghw.log`（默认 `$XDG_STATE_HOME/opencode-github-webhook/ghw.log`，与 `ghw.db` 同处）。文件权限 0600；单文件上限 5 MiB，到限改名为 `ghw.log.1` 并只保留这一份（常量，不做配置键）。
   - 配置 `logFile`：缺省用上述路径；`"off"` 关闭落盘；其他字符串即自定义路径。与 `logLevel` 一样只在 `setup` 时读取一次，改动需重启 opencode。
   - 打开/写入失败时本进程停用文件写入，并向 stdout 提示一次；主流程不受影响。

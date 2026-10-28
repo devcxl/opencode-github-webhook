@@ -183,7 +183,7 @@ async function runTriage(config: Config): Promise<{ outcome: JobOutcome; db: Ret
   const handler = createTriageHandler({
     config,
     github: makeGithub(),
-    writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
+    writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
     runtime: makeRuntime(),
     scratchDir: async ({ repo }) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
   });
@@ -350,7 +350,7 @@ describe("triage job", () => {
     const handler = createTriageHandler({
       config,
       github: makeGithub(),
-      writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
+      writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
       runtime: makeRuntime(),
       scratchDir: async ({ repo }) => `/tmp/ghw-test-scratch/${repo.replace("/", "__")}`,
     });

@@ -115,7 +115,7 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 
 插件的 `plugins` 条目本身可以留在项目配置里（只在那个项目激活）；实测该 location 的插件状态为 `active` 并自建了 dev webhook。
 另外：后台服务模式下插件的日志默认落盘到 `$XDG_STATE_HOME/opencode-github-webhook/ghw.log`
-（服务进程 stdout 指向 `/dev/null`，实测看不到），排查时直接看这个文件；位置、轮转与切 debug 见 §7.3。
+（服务进程 stdout 指向 `/dev/null`，实测看不到），排查时直接看这个文件；位置与轮转见 §7.3。
 
 ## 4. 配置参考
 
@@ -142,7 +142,7 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 | `limits.maxAttempts` | `2` | 单任务最大尝试次数（超时/输出不合契约会重试一次） |
 | `repos.<owner/name>.*` | — | 见下表（每个仓库一份） |
 | `dryRun` | **`true`** | `true` 时所有写回只记日志 |
-| `logLevel` | `info` | `debug` / `info` / `warn` / `error` |
+| `logLevel` | `info` | `info` / `warn` / `error` |
 | `logFile` | `$XDG_STATE_HOME/opencode-github-webhook/ghw.log` | 日志落盘路径；`"off"` 关闭（改 `logLevel` / `logFile` 后需重启） |
 
 仓库级：
@@ -283,11 +283,11 @@ opencode **按 location（目录）各加载一次插件实例**，而且每个�
 
 - **看日志**：`tail -f "$XDG_STATE_HOME/opencode-github-webhook/ghw.log"`；没设 `XDG_STATE_HOME` 时路径是
   `~/.local/state/opencode-github-webhook/ghw.log`。
-- **切 debug**：把 `logLevel` 改成 `"debug"` 后**重启 opencode**（配置只在 `setup` 时读一次），排查完改回
-  `"info"` 再重启。`logLevel` 同时控制 stdout 与文件。
+- **没有 debug 级别**（#58）：`logLevel` 只有 `info` / `warn` / `error`。排障的第二手线索是 `job_events` 表
+  （每任务的阶段时间线），而不是逐动作的 `debug` 行。
 - **改路径 / 关闭**：`logFile` 设为自定义路径即重定向；设为 `"off"` 关闭落盘（只留 stdout）。同样重启生效。
-- **轮转**：单文件到 5 MiB 就改名为 `ghw.log.1`，只保留这一份（磁盘占用上限约 10 MiB）；长时间开 debug
-  也不会无限增长。上限与份数是常量，没有配置键。
+- **轮转**：单文件到 5 MiB 就改名为 `ghw.log.1`，只保留这一份（磁盘占用上限约 10 MiB）。
+  上限与份数是常量，没有配置键。
 - **写失败**：目录不可写 / 磁盘满时，本进程停用文件写入并向 stdout 提示一次，主流程继续。
 - 常用字段示例（实际以每行输出为准，全部 camelCase）：信封恒为 `ts`、`level`、`msg`；业务字段如
   `repo`、`event`、`action`、`deliveryId`、`jobId`、`kind`、`targetNumber`、`sessionID`、`status`、`reason`、`outcome`、`error`。

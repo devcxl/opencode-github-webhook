@@ -148,7 +148,7 @@ const schema = z.object({
    * 改动需重启生效（design §10）。
    */
   logFile: z.string().min(1).optional(),
-  logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
+  logLevel: z.enum(["info", "warn", "error"]).default("info"),
 });
 
 /** 校验并填过默认值的完整配置；使用方拿到的每个字段都已是最终值。 */

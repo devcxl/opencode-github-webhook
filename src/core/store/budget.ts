@@ -6,14 +6,6 @@ import type { Database } from "bun:sqlite";
  */
 
 /** 一个 (day, kind) 桶的累计消耗。 */
-interface BudgetUsage {
-  day: string;
-  kind: string;
-  runs: number;
-  tokens: number;
-  usd: number;
-}
-
 /** 某一天的汇总：总量加按 kind 的明细（控制面 status 用的就是这个形状）。 */
 export interface BudgetSummary {
   day: string;

@@ -76,7 +76,7 @@ async function makeGuard(options: { agents?: string[]; owns?: (id: string) => bo
     ctx,
     agents: AGENTS,
     logger: createLogger({
-      level: "debug",
+      level: "info",
       write: (line) => lines.push(JSON.parse(line) as { level: string; msg: string }),
     }),
     allowedWriteRoots: [WORKTREE],

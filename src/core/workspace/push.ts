@@ -43,17 +43,9 @@ export async function pushBranch(input: PushBranchInput): Promise<PushBranchResu
   const refspec = `refs/heads/${input.branch}:refs/heads/${input.branch}`;
   const existing = await runGitOrThrow(["ls-remote", "--heads", input.remoteUrl, input.branch], git);
   const alreadyThere = existing.stdout.trim().length > 0;
-  input.logger.debug("工作区：远端 branch 探测完成", { repo: input.repo, branch: input.branch, exists: alreadyThere });
 
-  input.logger.debug("工作区：正在推送 branch", { repo: input.repo, branch: input.branch, force: false });
   const result = await runGit(["push", input.remoteUrl, refspec], git);
   if (result.code !== 0) {
-    input.logger.debug("工作区：push 被远端拒绝", {
-      repo: input.repo,
-      branch: input.branch,
-      code: result.code,
-      stderrTail: result.stderr.trim().slice(0, 400),
-    });
     throw new Error(
       `git push ${input.branch} failed with ${result.code}: ${result.stderr.trim().slice(0, 400)}`,
     );

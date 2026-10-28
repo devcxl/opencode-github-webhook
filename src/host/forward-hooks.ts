@@ -61,11 +61,9 @@ export function createHookLifecycle(input: {
     const { owner, name } = parseRepo(repo);
     try {
       await github.request("DELETE", `/repos/${owner}/${name}/hooks/${hookId}`);
-      logger.debug("转发通道：已删除 dev webhook", { repo, hookId, outcome: "deleted" });
       return "deleted";
     } catch (error) {
       if (isAlreadyGone(error)) {
-        logger.debug("转发通道：dev webhook 已不存在", { repo, hookId, outcome: "gone" });
         return "gone";
       }
       logger.warn("转发通道：无法删除 dev webhook", { repo, hookId, error });
@@ -76,7 +74,6 @@ export function createHookLifecycle(input: {
   return {
     async create(repo) {
       const { owner, name } = parseRepo(repo);
-      logger.debug("转发通道：正在创建 dev webhook", { repo, events: input.events });
       const hook = await github.request<HookRecord>("POST", `/repos/${owner}/${name}/hooks`, {
         body: {
           name: "cli",
@@ -85,7 +82,6 @@ export function createHookLifecycle(input: {
           config: { content_type: "json", insecure_ssl: "0", secret: input.secret },
         },
       });
-      logger.debug("转发通道：dev webhook 已创建", { repo, hookId: hook.id ?? null, hasWsUrl: Boolean(hook.ws_url) });
       return hook;
     },
 
@@ -110,11 +106,6 @@ export function createHookLifecycle(input: {
       const forwarderHooks = (Array.isArray(hooks) ? hooks : []).filter((hook) =>
         String(hook.config?.url ?? hook.url ?? "").startsWith(FORWARDER_URL_PREFIX),
       );
-      logger.debug("转发通道：已识别陈旧的 dev webhook", {
-        repo,
-        listed: Array.isArray(hooks) ? hooks.length : 0,
-        stale: forwarderHooks.length,
-      });
       let deleted = 0;
       for (const hook of forwarderHooks) {
         const id = Number(hook.id);
@@ -139,9 +130,7 @@ export function createHookLifecycle(input: {
 
     async activate(repo, hookId) {
       const { owner, name } = parseRepo(repo);
-      logger.debug("转发通道：正在激活 dev webhook", { repo, hookId });
       await github.request("PATCH", `/repos/${owner}/${name}/hooks/${hookId}`, { body: { active: true } });
-      logger.debug("转发通道：dev webhook 已激活", { repo, hookId });
     },
   };
 }

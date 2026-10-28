@@ -25,7 +25,7 @@
     "intervalMs": 900000
   },
   "dryRun": false,
-  "logLevel": "debug",
+  "logLevel": "info",
   "triage": {
     "enabled": true,
     "minConfidence": 0.6,

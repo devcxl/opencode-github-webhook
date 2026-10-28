@@ -120,7 +120,6 @@ describe("write queue", () => {
     const starts: number[] = [];
     const queue = createWriteQueue({
       minIntervalMs: 1000,
-      logger,
       now: () => clock,
       sleep: async (ms) => {
         clock += ms;
@@ -129,7 +128,7 @@ describe("write queue", () => {
 
     const all = Promise.all(
       ["a", "b", "c"].map((label) =>
-        queue.run(label, async () => {
+        queue.run(async () => {
           started.push(label);
           starts.push(clock);
         }),
@@ -143,12 +142,12 @@ describe("write queue", () => {
 
   test("a failing write does not break the queue", async () => {
     const order: string[] = [];
-    const queue = createWriteQueue({ minIntervalMs: 0, logger, now: () => 0, sleep: noWait });
-    const failing = queue.run("bad", async () => {
+    const queue = createWriteQueue({ minIntervalMs: 0, now: () => 0, sleep: noWait });
+    const failing = queue.run(async () => {
       order.push("bad");
       throw new Error("nope");
     });
-    const good = queue.run("good", async () => {
+    const good = queue.run(async () => {
       order.push("good");
       return 1;
     });

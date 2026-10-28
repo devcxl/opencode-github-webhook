@@ -79,11 +79,6 @@ export function createDeliveryHandler(options: {
     const event = headers.get("x-github-event");
     const deliveryId = headers.get("x-github-delivery");
     if (!event || !deliveryId) {
-      logger.debug("投递：拒绝，缺少事件或 delivery 头", {
-        event,
-        deliveryId,
-        hookId: headers.get("x-github-hook-id"),
-      });
       return { status: 400, body: { error: "missing X-GitHub-Event or X-GitHub-Delivery" } };
     }
 
@@ -108,7 +103,6 @@ export function createDeliveryHandler(options: {
     }
 
     const facts = readEventFacts(headers, payload);
-    logger.debug("投递：投递事实已解析", { ...facts, deliveryId, dryRun: config.dryRun });
     const routed = route({
       event: facts.event,
       action: facts.action,
@@ -117,15 +111,6 @@ export function createDeliveryHandler(options: {
     });
 
     if (routed.kind === "none") {
-      logger.debug("投递：路由忽略", {
-        event: facts.event,
-        action: facts.action,
-        repo: facts.repo,
-        targetNumber: facts.targetNumber,
-        deliveryId,
-        reason: routed.reason,
-        dryRun: config.dryRun,
-      });
       // 被忽略的 delivery 也落一条记录：同一 delivery 重投时，它才会被判成 duplicate 而不是再次忽略。
       const isNew = recordDelivery(db, { ...facts, outcome: "ignored", reason: routed.reason }, now());
       logger.info("投递：已忽略", {
@@ -141,19 +126,6 @@ export function createDeliveryHandler(options: {
       };
     }
 
-    logger.debug("投递：路由命中", {
-      event: facts.event,
-      action: facts.action,
-      repo: routed.repo,
-      targetNumber: routed.targetNumber,
-      headSha: routed.headSha,
-      deliveryId,
-      kind: routed.kind,
-      dedupeKey: routed.dedupeKey,
-      priority: routed.priority,
-      reason: routed.reason,
-      dryRun: config.dryRun,
-    });
 
     const decision = handleDelivery(
       db,
@@ -170,15 +142,6 @@ export function createDeliveryHandler(options: {
       now(),
     );
 
-    logger.debug("投递：入队结果", {
-      deliveryId,
-      kind: routed.kind,
-      dedupeKey: routed.dedupeKey,
-      outcome: decision.outcome,
-      jobId: decision.job?.id,
-      reason: decision.reason,
-      queueMax: config.limits.queueMax,
-    });
 
     logger.info("投递：已处理", {
       event: facts.event,

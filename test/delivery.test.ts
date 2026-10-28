@@ -130,16 +130,8 @@ describe("shared delivery handler", () => {
     db.close();
   });
 
-  test("a route rejection is traced at debug level with the reason", () => {
-    const lines: { level: string; msg: string; [field: string]: unknown }[] = [];
-    const db = openDatabase(tempDbPath());
-    const config = validateConfig({ dryRun: false, listen: { secret: SECRET, port: 0 }, repos: { [REPO]: {} } });
-    const deliver = createDeliveryHandler({
-      config,
-      db,
-      logger: createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
-      secret: SECRET,
-    });
+  test("a route rejection keeps its reason in the response and the delivery record", () => {
+    const { db, deliver } = setup();
     const draft = JSON.stringify({
       action: "opened",
       repository: { full_name: REPO },
@@ -149,16 +141,11 @@ describe("shared delivery handler", () => {
 
     const result = deliver(delivery({ body: draft }));
 
+    expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ outcome: "ignored", reason: "draft" });
-    const ignored = lines.find((line) => line.level === "debug" && line.msg === "投递：路由忽略");
-    expect(ignored).toMatchObject({
-      event: "pull_request",
-      action: "opened",
-      repo: REPO,
-      targetNumber: 9,
-      reason: "draft",
-      dryRun: false,
-    });
+    // 同一条 delivery 重投时认得出来：忽略也落库，不是"什么都没发生"。
+    expect(deliver(delivery({ body: draft }))).toEqual({ status: 200, body: { outcome: "duplicate" } });
+    expect(countQueued(db)).toBe(0);
     db.close();
   });
 

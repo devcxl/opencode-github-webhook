@@ -53,15 +53,9 @@ export function createReceiver(options: {
     // 这几条要记日志：经隧道投错路径的 delivery 否则完全不可见（转发器把状态码报回 GitHub，
     // 但我们的 delivery 表里什么都没有）。
     if (url.pathname !== path) {
-      logger.debug("接收器：收到未知路径的请求", {
-        path: url.pathname,
-        method: request.method,
-        event: request.headers.get("x-github-event"),
-      });
       return json(404, { error: "not found" });
     }
     if (request.method !== "POST") {
-      logger.debug("接收器：收到不支持的方法请求", { path: url.pathname, method: request.method });
       return json(405, { error: "method not allowed", allow: "POST" });
     }
 
@@ -73,20 +67,7 @@ export function createReceiver(options: {
       return json(400, { error: "unreadable body" });
     }
 
-    logger.debug("接收器：收到投递请求", {
-      path: url.pathname,
-      method: request.method,
-      event: request.headers.get("x-github-event"),
-      deliveryId: request.headers.get("x-github-delivery"),
-      bytes: raw.byteLength,
-    });
     const result = deliver({ headers: request.headers, raw });
-    logger.debug("接收器：投递已处理", {
-      event: request.headers.get("x-github-event"),
-      deliveryId: request.headers.get("x-github-delivery"),
-      status: result.status,
-      outcome: result.body.outcome ?? result.body.error,
-    });
     return json(result.status, result.body);
   };
 
@@ -111,9 +92,15 @@ export function createReceiver(options: {
     } catch (error) {
       bindFailures += 1;
       // 多个插件实例（每 location 一个）会抢同一个端口；只有前几次失败有意义，其余只会刷屏。
-      const details = { host, port, retryInMs: retryDelay, failure: bindFailures, error: (error as Error).message };
-      if (bindFailures <= 2) logger.warn("接收器：绑定失败，将重试", details);
-      else logger.debug("接收器：再次绑定失败，将重试", details);
+      if (bindFailures <= 2) {
+        logger.warn("接收器：绑定失败，将重试", {
+          host,
+          port,
+          retryInMs: retryDelay,
+          failure: bindFailures,
+          error: (error as Error).message,
+        });
+      }
       scheduleRetry();
     }
   };
@@ -144,7 +131,6 @@ export function createReceiver(options: {
         clearTimeout(retryTimer);
         retryTimer = null;
       }
-      if (server) logger.debug("接收器：正在停止监听", { host, port: server.port, path });
       server?.stop(true);
       server = null;
     },

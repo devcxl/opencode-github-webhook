@@ -198,7 +198,7 @@ describe("receiver (http ingress switch)", () => {
     const receiver = createReceiver({
       config,
       db,
-      logger: createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
+      logger: createLogger({ level: "info", write: (line) => lines.push(JSON.parse(line)) }),
       secret: SECRET,
     });
 

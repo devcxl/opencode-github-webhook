@@ -84,16 +84,10 @@ async function publishNotice(
   const marker = commentMarker(input.jobId);
   const existing = await listIssueComments(deps.github, { repo: input.repo, number: input.number });
   if (hasCommentMarker(existing, marker)) {
-    deps.logger.debug("预算：中止说明已存在，跳过发送", {
-      repo: input.repo,
-      number: input.number,
-      jobId: input.jobId,
-      reason: input.reason,
-    });
     return false;
   }
 
-  await deps.writes.run(`budget-notice:${input.repo}#${input.number}`, () =>
+  await deps.writes.run(() =>
     createIssueComment(deps.github, {
       repo: input.repo,
       number: input.number,
@@ -135,14 +129,6 @@ export async function handleContractFailure(
     input.phase("budget-notice");
   }
 
-  deps.logger.debug("预算：契约失败映射为作业结果", {
-    repo: input.repo,
-    number: input.number,
-    jobId: input.jobId,
-    kind: input.kind,
-    status: error.status,
-    reason: error.reason,
-  });
   return {
     status: error.status,
     reason: error.reason,
@@ -170,15 +156,6 @@ export async function precheckDailyCap(
   },
 ): Promise<boolean> {
   const spent = spentToday(input.db, input.now);
-  deps.logger.debug("预算：每日额度预检", {
-    repo: input.repo,
-    number: input.number,
-    jobId: input.jobId,
-    kind: input.kind,
-    spentUsd: spent,
-    limitUsd: input.limits.dailyUsd,
-    exceeded: spent >= input.limits.dailyUsd,
-  });
   if (spent < input.limits.dailyUsd) return false;
   await publishNotice(deps, {
     repo: input.repo,

@@ -161,7 +161,7 @@ function setup(
   const channel = createForwardChannel({
     config,
     db,
-    logger: createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
+    logger: createLogger({ level: "info", write: (line) => lines.push(JSON.parse(line)) }),
     github,
     secret: SECRET,
     token: TOKEN,

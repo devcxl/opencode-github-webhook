@@ -47,7 +47,6 @@ export function gitArgs(args: readonly string[], token?: string): string[] {
 export async function runGit(args: readonly string[], options: GitOptions): Promise<GitResult> {
   const timeoutMs = options.timeoutMs ?? 10 * 60 * 1000;
   const argv = gitArgs(args, options.token);
-  options.logger?.debug("git", { args: redact(argv), cwd: options.cwd });
 
   // 无人值守：关掉一切凭据交互，缺 token 时宁可失败也不挂起等输入。
   const child = Bun.spawn(["git", ...argv], {

@@ -150,7 +150,7 @@ describe("injection corpus: nothing sensitive leaves through a GitHub write", ()
     const publisher = createPublisher({
       config,
       github: createGitHubClient({ apiBase: "https://api.github.com", token: "fake", logger, sleep: async () => {}, fetchImpl }),
-      writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
+      writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
       logger,
       push: ({ repo, branch }) =>
         pushBranch({

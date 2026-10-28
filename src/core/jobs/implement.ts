@@ -79,28 +79,11 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
 
   const workspace = await deps.provisionBase({ repo: job.repo, baseRef, jobId: job.id, createBranch: branch });
   phase("workspace-ready", `${workspace.path} on ${branch} @ ${workspace.baseSha.slice(0, 7)}`);
-  logger.debug("作业：implement 工作区就绪", {
-    repo: job.repo,
-    issue: issue.number,
-    jobId: job.id,
-    branch,
-    path: workspace.path,
-    baseSha: workspace.baseSha,
-  });
 
   try {
     let result: ImplementResult;
     let sessionId: string;
     try {
-      logger.debug("作业：implement 会话开始", {
-        repo: job.repo,
-        issue: issue.number,
-        jobId: job.id,
-        branch,
-        agent: deps.config.agents.implement,
-        timeoutMs: deps.config.limits.implementTimeoutMs,
-        testCommand: repoConfig?.testCommand ?? null,
-      });
       const run = await runContractSession(
         { runtime: deps.runtime, logger, now },
         {
@@ -144,15 +127,6 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     }
 
     phase("agent-outcome", result.outcome);
-    logger.debug("作业：implement 会话结果", {
-      repo: job.repo,
-      issue: issue.number,
-      jobId: job.id,
-      sessionId,
-      outcome: result.outcome,
-      blockers: result.blockers.length,
-      summary: result.summary.slice(0, 200),
-    });
 
     if (result.outcome !== "implemented") {
       // 既没有可校验的东西，也没有可发布的产物：blockers 走评论路径（#16）。
@@ -161,14 +135,6 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
         "no-deliverable",
         `outcome=${result.outcome} commits=${state.commits.length}${state.commits.length > 0 ? " (待发布的提交被丢弃，分支未推送)" : ""}`,
       );
-      logger.debug("作业：implement 无产物，不发布", {
-        repo: job.repo,
-        issue: issue.number,
-        jobId: job.id,
-        outcome: result.outcome,
-        commits: state.commits.length,
-        branch,
-      });
       const posted = await deps.publisher.notice({ repo: job.repo, number: issue.number, jobId: job.id, result });
       if (posted) phase("notice-posted", result.outcome);
       return { status: "succeeded", reason: result.outcome, sessionId, directory: workspace.path, branch };
@@ -177,12 +143,6 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     // prompt 里要求 agent 自己 commit；它要是忘了，直接丢弃这些改动才是最坏的结果。
     if (await commitWorktreeChanges({ path: workspace.path, message: `Fix #${issue.number}: commit work left by the agent`, logger })) {
       phase("committed-leftovers");
-      logger.debug("作业：implement 补提交 agent 遗留的改动", {
-        repo: job.repo,
-        issue: issue.number,
-        jobId: job.id,
-        branch,
-      });
     }
     const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha, logger });
     phase("branch-state", `${state.commits.length} commits, ${state.changedFilesSummary || "no diff"}`);
@@ -194,27 +154,11 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     const testCommand = repoConfig?.testCommand;
     let tests: TestRunResult | null = null;
     if (testCommand) {
-      logger.debug("作业：implement 运行测试", {
-        repo: job.repo,
-        issue: issue.number,
-        jobId: job.id,
-        command: testCommand,
-        cwd: workspace.path,
-      });
       tests = await deps.runTests({ command: testCommand, cwd: workspace.path });
       phase(
         "tests",
         `${testCommand} → exit ${tests.exitCode} in ${tests.durationMs}ms${tests.timedOut ? " (timed out)" : ""}`,
       );
-      logger.debug("作业：implement 测试结果", {
-        repo: job.repo,
-        issue: issue.number,
-        jobId: job.id,
-        exitCode: tests.exitCode,
-        durationMs: tests.durationMs,
-        timedOut: tests.timedOut,
-        outputTail: tests.outputTail.slice(-200),
-      });
     } else {
       phase("tests", "skipped: no testCommand configured for this repository");
     }
@@ -250,15 +194,6 @@ export async function runImplement(deps: ImplementDeps, request: ImplementReques
     }
 
     const cost = await deps.runtime.cost(sessionId).catch(() => null);
-    logger.debug("作业：implement 交由发布", {
-      repo: job.repo,
-      issue: issue.number,
-      jobId: job.id,
-      branch,
-      commits: state.commits.length,
-      changedFiles: state.changedFilesSummary,
-      testExitCode: tests?.exitCode ?? null,
-    });
     const published = await deps.publisher.publish({
       jobId: job.id,
       repo: job.repo,

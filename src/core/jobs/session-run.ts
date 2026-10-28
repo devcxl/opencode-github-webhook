@@ -132,14 +132,6 @@ export async function runContractSession<T>(
     const usdTripped = today.usd >= input.budget.dailyUsd;
     const tokensTripped = today.tokens >= input.budget.dailyTokens;
     if (usdTripped || tokensTripped) {
-      deps.logger.debug("会话：预算预检未通过，拒绝启动", {
-        jobId: input.jobId,
-        kind: input.budget.kind,
-        reason: "daily-cap",
-        tripped: usdTripped ? "usd" : "tokens",
-        today: { usd: today.usd, tokens: today.tokens },
-        limits: { usd: input.budget.dailyUsd, tokens: input.budget.dailyTokens },
-      });
       throw new ContractSessionError(
         {
           status: "expired",
@@ -155,13 +147,6 @@ export async function runContractSession<T>(
         `today's spend ($${today.usd.toFixed(4)}, ${today.tokens} tokens) has reached the daily limit`,
       );
     }
-    deps.logger.debug("会话：预算预检通过", {
-      jobId: input.jobId,
-      kind: input.budget.kind,
-      today: { usd: today.usd, tokens: today.tokens },
-      limits: { usd: input.budget.dailyUsd, tokens: input.budget.dailyTokens },
-      pollMs,
-    });
   }
 
   const session = await deps.runtime.createSession({
@@ -173,13 +158,6 @@ export async function runContractSession<T>(
   });
   const sessionId = session.id;
   appendJobEvent(input.db, input.jobId, "session-created", sessionId, now());
-  deps.logger.debug("会话：执行开始", {
-    jobId: input.jobId,
-    sessionId,
-    agent: input.agent,
-    timeoutMs: input.timeoutMs,
-    budgeted: Boolean(input.budget),
-  });
 
   try {
     if (!(await deps.runtime.ensureLocationActive(input.directory))) {
@@ -192,12 +170,6 @@ export async function runContractSession<T>(
 
     await deps.runtime.prompt(sessionId, input.prompt);
     appendJobEvent(input.db, input.jobId, "prompted", undefined, now());
-    deps.logger.debug("会话：已发送 prompt", {
-      jobId: input.jobId,
-      sessionId,
-      stage: "initial",
-      chars: input.prompt.length,
-    });
 
     /**
      * 会话干活期间盯着它花了多少：单个 job 一旦超限，轮询这一支立即返回；否则一直挂起，
@@ -238,13 +210,6 @@ export async function runContractSession<T>(
             tripped === "usd" ? `$${usd.toFixed(4)} > $${perJobUsd}` : `${tokens} > ${perJobTokens} tokens`,
             now(),
           );
-          deps.logger.debug("会话：单任务预算超限，打断会话", {
-            jobId: input.jobId,
-            sessionId,
-            tripped,
-            pollMs,
-            spend: { usd, limitUsd: perJobUsd, tokens, limitTokens: perJobTokens },
-          });
           throw new ContractSessionError(
             {
               status: "expired",
@@ -262,63 +227,32 @@ export async function runContractSession<T>(
     };
 
     const waitForAnswer = async (timeoutMs: number, stage: "initial" | "retry") => {
-      const started = Date.now();
-      deps.logger.debug("会话：开始等待回答", { jobId: input.jobId, sessionId, stage, timeoutMs });
       const outcome = await waitUnderBudget(timeoutMs);
       if (outcome === "timeout") {
-        deps.logger.debug("会话：等待回答超时，打断会话", {
-          jobId: input.jobId,
-          sessionId,
-          stage,
-          timeoutMs,
-          waitedMs: Date.now() - started,
-        });
         await deps.runtime.interrupt(sessionId);
         throw new ContractSessionError(
           { status: "expired", reason: stage === "retry" ? "session-timeout-retry" : "session-timeout", sessionId },
           `the session timed out (${stage})`,
         );
       }
-      deps.logger.debug("会话：回答等待已空闲", {
-        jobId: input.jobId,
-        sessionId,
-        stage,
-        waitedMs: Date.now() - started,
-      });
       appendJobEvent(input.db, input.jobId, "idle", undefined, now());
     };
 
     await waitForAnswer(input.timeoutMs, "initial");
 
-    let parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "", input.schema, deps.logger);
+    let parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: null })) ?? "", input.schema);
     if (!parsed.ok) {
       deps.logger.warn("会话：回答不符合契约，再问一次", {
         jobId: input.jobId,
         errors: parsed.errors,
       });
-      deps.logger.debug("会话：进入纠正轮", {
-        jobId: input.jobId,
-        sessionId,
-        errorCount: parsed.errors.length,
-      });
       const previous = deps.runtime.lastAssistantMessageId(sessionId);
       const retryText = input.retryPrompt(parsed.errors);
       await deps.runtime.prompt(sessionId, retryText);
-      deps.logger.debug("会话：已发送 prompt", {
-        jobId: input.jobId,
-        sessionId,
-        stage: "retry",
-        chars: retryText.length,
-      });
       // 纠正轮的等待上限压到 5 分钟（且不超过原超时）。
       await waitForAnswer(Math.min(input.timeoutMs, 5 * 60 * 1000), "retry");
-      parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "", input.schema, deps.logger);
+      parsed = parseContract((await deps.runtime.waitForAssistantText(sessionId, { since: previous })) ?? "", input.schema);
       if (!parsed.ok) {
-        deps.logger.debug("会话：纠正后仍不符合契约，按失败收尾", {
-          jobId: input.jobId,
-          sessionId,
-          errorCount: parsed.errors.length,
-        });
         throw new ContractSessionError(
           { status: "failed", reason: "invalid-output", sessionId },
           `answer stayed invalid: ${parsed.errors.slice(0, 3).join("; ")}`,
@@ -326,7 +260,6 @@ export async function runContractSession<T>(
       }
     }
 
-    deps.logger.debug("会话：回答已通过契约", { jobId: input.jobId, sessionId });
     return { value: parsed.value!, sessionId };
   } finally {
     // 成败都记账：超时或被中止的会话同样花掉了钱（design §9.5）。
@@ -340,12 +273,6 @@ export async function runContractSession<T>(
         runs: 1,
         tokens,
         usd,
-      });
-      deps.logger.debug("会话：已记账", {
-        jobId: input.jobId,
-        sessionId,
-        kind: input.budget.kind,
-        spend: { usd, tokens },
       });
     }
   }

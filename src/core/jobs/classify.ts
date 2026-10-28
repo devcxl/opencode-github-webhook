@@ -78,7 +78,7 @@ export function selectLabels(
   return { accepted, rejected };
 }
 
-/** 已存分类结果不可复用的原因，只用于 debug 日志。 */
+/** 已存分类结果不可复用的原因（`miss` 用于调用方决定是否重新问模型）。 */
 type ReuseMiss = "no-state" | "body-changed" | "expired";
 
 function inspectStoredClassification(
@@ -115,7 +115,7 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
   const { facts } = input;
 
   if (input.reuse) {
-    const { stored, miss } = inspectStoredClassification(input.db, {
+    const { stored } = inspectStoredClassification(input.db, {
       repo: facts.repo,
       number: facts.number,
       bodyHash: input.bodyHash,
@@ -137,23 +137,8 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
         reused: true,
       };
     }
-    deps.logger.debug("作业：分类结果不可复用，改为询问模型", {
-      repo: facts.repo,
-      issue: facts.number,
-      jobId: input.jobId,
-      reason: miss,
-    });
   }
 
-  deps.logger.debug("作业：分类会话开始", {
-    repo: facts.repo,
-    issue: facts.number,
-    jobId: input.jobId,
-    allowedLabels: input.allowedLabels.map((label) => label.name),
-    currentLabels: facts.currentLabels,
-    minConfidence: input.minConfidence,
-    budgeted: Boolean(input.budget),
-  });
 
   const { value: result, sessionId } = await runContractSession(deps, {
     db: input.db,
@@ -193,17 +178,6 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
     input.minConfidence,
   );
 
-  deps.logger.debug("作业：分类结果与 label 过滤", {
-    repo: facts.repo,
-    issue: facts.number,
-    jobId: input.jobId,
-    intent: result.intent,
-    confidence: result.confidence,
-    proposed: result.labels.map((label) => `${label.name}@${label.confidence}`),
-    accepted,
-    rejected,
-    hasComment: Boolean(result.comment),
-  });
 
   upsertIssueState(
     input.db,

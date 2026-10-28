@@ -1,9 +1,7 @@
-import type { Logger } from "../log.ts";
-
 /** 串行写队列：所有变更类调用都从这里过，同一宿主内写操作按序且满足最小间隔（design §5.4）。 */
 export interface WriteQueue {
   /** 排队一次写；返回的 promise 兑现该次写自身的结果。 */
-  run<T>(label: string, action: () => Promise<T>): Promise<T>;
+  run<T>(action: () => Promise<T>): Promise<T>;
   readonly pending: number;
 }
 
@@ -13,12 +11,10 @@ export interface WriteQueue {
  */
 export function createWriteQueue(options: {
   minIntervalMs: number;
-  logger: Logger;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }): WriteQueue {
   const now = options.now ?? Date.now;
-  const logger = options.logger;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let chain: Promise<unknown> = Promise.resolve();
   let lastStart: number | null = null;
@@ -28,30 +24,16 @@ export function createWriteQueue(options: {
     get pending() {
       return pending;
     },
-    run<T>(label: string, action: () => Promise<T>): Promise<T> {
+    run<T>(action: () => Promise<T>): Promise<T> {
       pending += 1;
-      logger.debug("写回：写请求已排队", { label, pending });
       const result = chain.then(async () => {
-        const startedAt = now();
         if (lastStart !== null) {
           const waitFor = lastStart + options.minIntervalMs - now();
-          if (waitFor > 0) {
-            logger.debug("写回：等待节流", { label, waitMs: waitFor });
-            await sleep(waitFor);
-          }
+          if (waitFor > 0) await sleep(waitFor);
         }
         lastStart = now();
         try {
-          const value = await action();
-          logger.debug("写回：写请求已完成", { label, durationMs: now() - startedAt });
-          return value;
-        } catch (error) {
-          logger.debug("写回：写请求失败，继续后续写", {
-            label,
-            durationMs: now() - startedAt,
-            error: error instanceof Error ? error.message : String(error),
-          });
-          throw error;
+          return await action();
         } finally {
           pending -= 1;
         }

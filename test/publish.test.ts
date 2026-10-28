@@ -63,7 +63,7 @@ function makePublisher(
   return createPublisher({
     config: makeConfig(dryRun),
     github: makeGithub(),
-    writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
+    writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
     logger: publisherLogger,
     push: ({ repo, branch }) =>
       pushBranch({
@@ -255,30 +255,14 @@ describe("publisher: comments", () => {
     expect(calls).toHaveLength(0);
   });
 
-  test("a comment skipped by its marker says so at debug level only", async () => {
+  test("a second acknowledge for the same job is skipped by the marker", async () => {
     const fixture = await makeGitFixture();
     reset({ comments: [{ id: 1, body: "earlier\n<!-- ghw:job-1:ack -->", user: { login: "devcxl" } }] });
-    const lines: { level: string; msg: string; repo?: string; number?: number; jobId?: string; label?: string }[] = [];
-    const publisher = makePublisher(
-      fixture,
-      false,
-      createLogger({ level: "debug", write: (line) => lines.push(JSON.parse(line)) }),
-    );
+    const publisher = makePublisher(fixture, false);
 
     expect(await publisher.acknowledge({ repo: REPO, number: ISSUE, jobId: "job-1", branch: "gh-bot/issue-3" })).toBe(false);
-
-    const skipped = lines.find((line) => line.level === "debug" && line.msg === "写回：评论已存在，跳过发送");
-    expect(skipped).toMatchObject({ repo: REPO, number: ISSUE, jobId: "job-1", label: "ack" });
-
-    // 默认 info 级看不到这条解释：它只在排障时有用，不增加日常输出。
-    const quiet: { level: string; msg: string }[] = [];
-    const quietPublisher = makePublisher(
-      fixture,
-      false,
-      createLogger({ level: "info", write: (line) => quiet.push(JSON.parse(line)) }),
-    );
-    expect(await quietPublisher.acknowledge({ repo: REPO, number: ISSUE, jobId: "job-1", branch: "gh-bot/issue-3" })).toBe(false);
-    expect(quiet.some((line) => line.msg === "写回：评论已存在，跳过发送")).toBe(false);
+    // 只有标记查重那一次 GET，没有 POST：重跑不会堆第二条 ack。
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
   });
 });
 

@@ -198,7 +198,7 @@ async function runJobWithDatabase(
   const handler = createReviewHandler({
     config,
     github: makeGithub(),
-    writes: createWriteQueue({ minIntervalMs: 0, logger, sleep: async () => {}, now: () => 0 }),
+    writes: createWriteQueue({ minIntervalMs: 0, sleep: async () => {}, now: () => 0 }),
     runtime: makeRuntime(),
     worktreesRoot: "/tmp/ghw-test-worktrees",
     gitToken: "fake-token",
