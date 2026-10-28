@@ -5,7 +5,7 @@ import type { z } from "zod";
 import type { Logger } from "../log.ts";
 import { parseContract } from "../output/parse.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
-import { appendJobEvent } from "../store/db.ts";
+import { appendJobEvent } from "../store/jobEvents.ts";
 import { budgetDay, budgetSummary, recordBudgetUsage } from "../store/budget.ts";
 
 export interface ContractSessionDeps {

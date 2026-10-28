@@ -2,7 +2,7 @@ import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import type { JobHandler, JobOutcome } from "../jobs/types.ts";
-import { appendJobEvent } from "../store/db.ts";
+import { appendJobEvent } from "../store/jobEvents.ts";
 import { claimNextJob, finishJob, recoverStaleRunning, rescheduleJob, type Job } from "../store/jobs.ts";
 
 /** job 泵的控制面：`runOnce` 供测试单步驱动；`pause` 只停止领取新 job，不打断正在执行的那个。 */

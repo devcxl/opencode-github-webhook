@@ -4,7 +4,8 @@ import { createLogger } from "../src/log.ts";
 import { reviewResult } from "../src/output/schema.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
 import { budgetDay, budgetSummary, recordBudgetUsage } from "../src/store/budget.ts";
-import { listJobEvents, openDatabase } from "../src/store/db.ts";
+import { openDatabase } from "../src/store/db.ts";
+import { listJobEvents } from "../src/store/jobEvents.ts";
 import { tempDbPath } from "./helpers.ts";
 
 const logger = createLogger({ level: "error", write: () => {} });

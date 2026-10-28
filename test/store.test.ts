@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { openDatabase, listJobEvents, appendJobEvent } from "../src/store/db.ts";
+import { openDatabase } from "../src/store/db.ts";
+import { appendJobEvent, listJobEvents } from "../src/store/jobEvents.ts";
 import {
   claimNextJob,
   countQueued,

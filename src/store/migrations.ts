@@ -31,7 +31,7 @@ export type StoreDatabase = BunSQLiteDatabase<typeof schema> & { $client: Databa
  */
 export type StoreHandle = Pick<
   BaseSQLiteDatabase<"sync", void, typeof schema>,
-  "select" | "insert" | "update" | "delete" | "transaction"
+  "select" | "insert" | "update" | "delete" | "transaction" | "run"
 >;
 
 /** 迁移产物目录。 */
@@ -92,7 +92,7 @@ export function initialMigration(): { tag: string; createdAt: number; hash: stri
  * `assertSchemaMatches`）。基线打歪的后果是库停在半新半旧的 schema 上，所以这一步
  * 之前必须有校验。
  */
-export function baselineExistingDatabase(db: StoreDatabase): void {
+export function baselineExistingDatabase(db: StoreHandle): void {
   const initial = initialMigration();
   if (!initial) return; // 没有迁移产物：没有可记账的东西
   db.run(sql`create table if not exists ${sql.identifier(MIGRATIONS_TABLE)} (
@@ -110,11 +110,12 @@ export function baselineExistingDatabase(db: StoreDatabase): void {
  * 列的名字、类型、非空性与主键；**主键列允许是 nullable**，因为老库的 `TEXT PRIMARY KEY`
  * 在 SQLite 里不隐含 NOT NULL（这是历史形状，不是错误）。
  */
-export function assertSchemaMatches(db: StoreDatabase): void {
+export function assertSchemaMatches(db: StoreHandle): void {
   const problems: string[] = [];
+  const client = (db as StoreDatabase).$client;
   for (const table of SCHEMA_TABLES) {
     const config = getTableConfig(table);
-    const actual = db.$client.query(`pragma table_info(${config.name})`).all() as {
+    const actual = client.query(`pragma table_info(${config.name})`).all() as {
       name: string;
       type: string;
       notnull: number;

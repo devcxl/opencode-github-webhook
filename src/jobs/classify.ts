@@ -5,7 +5,7 @@ import type { Logger } from "../log.ts";
 import { triageResult, type TriageLabel } from "../output/schema.ts";
 import { buildTriagePrompt, TRIAGE_RETRY_PROMPT } from "../prompt/triage.ts";
 import type { BotSessionRuntime, ModelRef } from "../session/runtime.ts";
-import { appendJobEvent } from "../store/db.ts";
+import { appendJobEvent } from "../store/jobEvents.ts";
 import { getIssueState, upsertIssueState } from "../store/issueState.ts";
 import { runContractSession, type BudgetLimits } from "./session-run.ts";
 

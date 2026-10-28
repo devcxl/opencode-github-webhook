@@ -10,7 +10,8 @@ import { ContractSessionError } from "../src/jobs/session-run.ts";
 import { createLogger } from "../src/log.ts";
 import { issueBodyHash } from "../src/business-keys.ts";
 import type { BotSessionRuntime, CreateSessionInput, WaitOptions } from "../src/session/runtime.ts";
-import { listJobEvents, openDatabase } from "../src/store/db.ts";
+import { openDatabase } from "../src/store/db.ts";
+import { listJobEvents } from "../src/store/jobEvents.ts";
 import { getIssueState } from "../src/store/issueState.ts";
 import { tempDbPath } from "./helpers.ts";
 

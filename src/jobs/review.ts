@@ -16,7 +16,7 @@ import { budgetLimits, runContractSession, type SessionCost } from "./session-ru
 import { sessionFooter } from "./session-footer.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { ModelRef } from "../session/runtime.ts";
-import { appendJobEvent } from "../store/db.ts";
+import { appendJobEvent } from "../store/jobEvents.ts";
 import type { JobDeps } from "./context.ts";
 
 function inlineBody(comment: ReviewComment): string {

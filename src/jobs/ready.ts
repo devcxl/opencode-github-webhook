@@ -13,7 +13,7 @@ import {
 import { workResult, type WorkResult } from "../output/schema.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../business-keys.ts";
-import { appendJobEvent } from "../store/db.ts";
+import { appendJobEvent } from "../store/jobEvents.ts";
 import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
 import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import { buildReplyComment } from "./publish.ts";

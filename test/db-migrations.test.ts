@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { LEGACY_SCHEMA_SQL, StorageUnavailableError, openDatabase } from "../src/store/db.ts";
+import { StorageUnavailableError, openDatabase } from "../src/store/db.ts";
+import { LEGACY_SCHEMA_SQL } from "../src/store/legacy.ts";
 import { initialMigration } from "../src/store/migrations.ts";
 import { tempDbPath } from "./helpers.ts";
 

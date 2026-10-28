@@ -11,7 +11,7 @@ import {
   listRepoLabels,
 } from "../github/issues.ts";
 import { issueBodyHash } from "../business-keys.ts";
-import { appendJobEvent } from "../store/db.ts";
+import { appendJobEvent } from "../store/jobEvents.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
 import { classifyIssue } from "./classify.ts";
 import { handleContractFailure } from "./budget-notice.ts";
