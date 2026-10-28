@@ -39,8 +39,8 @@ const V1_SCHEMA = `
   );
 `;
 
-function columnsOf(db: Database): string[] {
-  return (db.query("pragma table_info(jobs)").all() as { name: string }[]).map((column) => column.name);
+function columnsOf(db: { $client: Database }): string[] {
+  return (db.$client.query("pragma table_info(jobs)").all() as { name: string }[]).map((column) => column.name);
 }
 
 describe("database migrations", () => {
@@ -48,7 +48,7 @@ describe("database migrations", () => {
     const db = openDatabase(tempDbPath());
     expect(columnsOf(db)).toContain("directory");
     expect(columnsOf(db)).not.toContain("worktree");
-    db.close();
+    db.$client.close();
   });
 
   test("a pre-upgrade database is renamed in place, keeping its rows", () => {
@@ -78,29 +78,29 @@ describe("database migrations", () => {
     expect(columnsOf(db)).toContain("directory");
     expect(columnsOf(db)).not.toContain("worktree");
     const row = db
-      .query("select session_id, directory from jobs where id = 'job-1'")
+      .$client.query("select session_id, directory from jobs where id = 'job-1'")
       .get() as { session_id: string; directory: string };
     expect(row).toEqual({
       session_id: "ses_1",
       directory: "/home/u/.local/state/opencode-github-webhook/scratch/devcxl__xxxxxxxx",
     });
-    db.close();
+    db.$client.close();
 
     // 再次打开会重新执行那道守卫：不报错，也不会重复改名。
     const again = openDatabase(path);
     expect(columnsOf(again)).toContain("directory");
-    again.close();
+    again.$client.close();
   });
 
   test("a fresh database is created by the migration, and the migration is recorded", () => {
     const db = openDatabase(tempDbPath());
 
-    const tables = (db.query("select name from sqlite_master where type = 'table' order by name").all() as {
+    const tables = (db.$client.query("select name from sqlite_master where type = 'table' order by name").all() as {
       name: string;
     }[]).map((row) => row.name);
     expect(tables).toEqual(["__drizzle_migrations", "budget", "deliveries", "issue_state", "job_events", "jobs"]);
 
-    const recorded = db.query("select hash, created_at from __drizzle_migrations").all() as {
+    const recorded = db.$client.query("select hash, created_at from __drizzle_migrations").all() as {
       hash: string;
       created_at: number;
     }[];
@@ -110,7 +110,7 @@ describe("database migrations", () => {
     expect(recorded[0]!.hash).toBe(initial!.hash);
     expect(recorded[0]!.created_at).toBe(initial!.createdAt);
 
-    db.close();
+    db.$client.close();
   });
 
   test("a legacy database is baselined, not rebuilt: rows and columns survive", () => {
@@ -142,17 +142,17 @@ describe("database migrations", () => {
     // 老列改名到位，行还在。
     expect(columnsOf(db)).toContain("directory");
     expect(columnsOf(db)).not.toContain("worktree");
-    const row = db.query("select session_id, directory from jobs where id = 'job-legacy'").get() as {
+    const row = db.$client.query("select session_id, directory from jobs where id = 'job-legacy'").get() as {
       session_id: string;
       directory: string;
     };
     expect(row).toEqual({ session_id: "ses_1", directory: "/tmp/scratch" });
 
     // 基线：初始迁移被记成"已应用"，所以迁移器没有去重建表（表都在，数据也在）。
-    const recorded = db.query("select count(*) as n from __drizzle_migrations").get() as { n: number };
+    const recorded = db.$client.query("select count(*) as n from __drizzle_migrations").get() as { n: number };
     expect(recorded.n).toBe(1);
 
-    db.close();
+    db.$client.close();
   });
 
   test("a database whose shape contradicts the schema is refused, not baselined", () => {

@@ -41,7 +41,7 @@ describe("store: deliveries and queue", () => {
     expect(decision.outcome).toBe("accepted");
     expect(decision.job?.status).toBe("queued");
     expect(countQueued(db)).toBe(1);
-    db.close();
+    db.$client.close();
   });
 
   test("treats the same X-GitHub-Delivery as a duplicate", () => {
@@ -50,7 +50,7 @@ describe("store: deliveries and queue", () => {
     const again = handleDelivery(db, delivery());
     expect(again.outcome).toBe("duplicate");
     expect(countQueued(db)).toBe(1);
-    db.close();
+    db.$client.close();
   });
 
   test("ignores a different delivery with the same business key", () => {
@@ -59,7 +59,7 @@ describe("store: deliveries and queue", () => {
     const second = handleDelivery(db, delivery({ deliveryId: "del-2" }));
     expect(second.outcome).toBe("ignored");
     expect(countQueued(db)).toBe(1);
-    db.close();
+    db.$client.close();
   });
 
   test("drops the delivery when the queue is full", () => {
@@ -68,7 +68,7 @@ describe("store: deliveries and queue", () => {
     const dropped = handleDelivery(db, delivery({ deliveryId: "del-2", dedupeKey: "other-key", queueMax: 1 }));
     expect(dropped.outcome).toBe("dropped");
     expect(countQueued(db)).toBe(1);
-    db.close();
+    db.$client.close();
   });
 
   test("claims the highest priority job first and never twice", () => {
@@ -80,7 +80,7 @@ describe("store: deliveries and queue", () => {
     expect(first?.id).toBe("high");
     expect(second?.id).toBe("low");
     expect(claimNextJob(db)).toBeNull();
-    db.close();
+    db.$client.close();
   });
 
   test("finishJob records the terminal state", () => {
@@ -92,7 +92,7 @@ describe("store: deliveries and queue", () => {
     expect(stored?.status).toBe("skipped");
     expect(stored?.reason).toBe("no-handler");
     expect(stored?.finishedAt).toBeNumber();
-    db.close();
+    db.$client.close();
   });
 
   test("a succeeded job does not block a new delivery with the same key", () => {
@@ -103,7 +103,7 @@ describe("store: deliveries and queue", () => {
     // 部分唯一索引只覆盖 queued/running/succeeded，所以这条仍然是 ignored
     const second = handleDelivery(db, delivery({ deliveryId: "del-2" }));
     expect(second.outcome).toBe("ignored");
-    db.close();
+    db.$client.close();
   });
 
   test("records the job timeline", () => {
@@ -113,7 +113,7 @@ describe("store: deliveries and queue", () => {
     appendJobEvent(db, "del-1", "parsed");
     const events = listJobEvents(db, "del-1");
     expect(events.map((event) => event.kind)).toEqual(["claimed", "parsed"]);
-    db.close();
+    db.$client.close();
   });
 });
 
@@ -125,7 +125,7 @@ describe("store: recovery", () => {
     const result = recoverStaleRunning(db, { now: Date.now(), staleMs: 1000, maxAttempts: 2 });
     expect(result).toEqual({ requeued: 1, failed: 0 });
     expect(getJob(db, "del-1")?.status).toBe("queued");
-    db.close();
+    db.$client.close();
   });
 
   test("gives up on a stale running job that used all attempts", () => {
@@ -134,11 +134,11 @@ describe("store: recovery", () => {
     const stale = Date.now() - 60 * 60 * 1000;
     claimNextJob(db, stale);
     claimNextJob(db, stale); // 注意：此时 job 已在运行，这一句谁也认领不到
-    db.run("update jobs set status = 'running', attempts = 2, started_at = ? where id = 'del-1'", [stale]);
+    db.$client.run("update jobs set status = 'running', attempts = 2, started_at = ? where id = 'del-1'", [stale]);
     const result = recoverStaleRunning(db, { now: Date.now(), staleMs: 1000, maxAttempts: 2 });
     expect(result).toEqual({ requeued: 0, failed: 1 });
     expect(getJob(db, "del-1")?.status).toBe("failed");
-    db.close();
+    db.$client.close();
   });
 
   test("leaves a fresh running job alone", () => {
@@ -148,7 +148,7 @@ describe("store: recovery", () => {
     const result = recoverStaleRunning(db, { now: Date.now(), staleMs: 1000, maxAttempts: 2 });
     expect(result).toEqual({ requeued: 0, failed: 0 });
     expect(getJob(db, "del-1")?.status).toBe("running");
-    db.close();
+    db.$client.close();
   });
 
   test("requeueJob moves a terminal job back to the queue", () => {
@@ -158,6 +158,6 @@ describe("store: recovery", () => {
     finishJob(db, { id: job!.id, status: "failed", error: "boom" });
     expect(requeueJob(db, job!.id)?.status).toBe("queued");
     expect(requeueJob(db, "does-not-exist")).toBeNull();
-    db.close();
+    db.$client.close();
   });
 });

@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import { createDeliveryHandler } from "../ingest/delivery.ts";
@@ -28,7 +28,7 @@ function json(status: number, body: Record<string, unknown>): Response {
  */
 export function createReceiver(options: {
   config: Config;
-  db: Database;
+  db: StoreDatabase;
   logger: Logger;
   secret: string;
   now?: () => number;

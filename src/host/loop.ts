@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import type { JobHandler, JobOutcome } from "../jobs/types.ts";
@@ -29,7 +29,7 @@ function sleep(ms: number): Promise<void> {
  */
 export function createWorkerLoop(options: {
   config: Config;
-  db: Database;
+  db: StoreDatabase;
   logger: Logger;
   handlers?: Record<string, JobHandler>;
   now?: () => number;

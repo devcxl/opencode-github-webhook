@@ -77,7 +77,7 @@ describe("shared delivery handler", () => {
     expect(jobs[0]).toMatchObject({ kind: "review", repo: REPO, targetNumber: 7, headSha: "abc123" });
     // 来源随投递一起落库：删不删某条入口，靠这张表回答，而不是靠感觉。
     expect(deliveryVia(db, "delivery-1")).toBe("http");
-    db.close();
+    db.$client.close();
   });
 
   test("a bad signature is rejected and nothing is queued", () => {
@@ -87,7 +87,7 @@ describe("shared delivery handler", () => {
 
     expect(result).toEqual({ status: 401, body: { error: "invalid signature" } });
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("the two GitHub headers are required", () => {
@@ -96,7 +96,7 @@ describe("shared delivery handler", () => {
     expect(deliver(delivery({ event: null })).status).toBe(400);
     expect(deliver(delivery({ deliveryId: null })).status).toBe(400);
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a body that is not JSON is rejected", () => {
@@ -106,7 +106,7 @@ describe("shared delivery handler", () => {
 
     expect(result).toEqual({ status: 400, body: { error: "payload is not JSON" } });
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a replayed delivery is a duplicate, not a second job", () => {
@@ -117,7 +117,7 @@ describe("shared delivery handler", () => {
 
     expect(replay).toEqual({ status: 200, body: { outcome: "duplicate" } });
     expect(listJobs(db)).toHaveLength(1);
-    db.close();
+    db.$client.close();
   });
 
   test("an event we do not handle is recorded as ignored, not as a job", () => {
@@ -129,7 +129,7 @@ describe("shared delivery handler", () => {
     expect(result.body).toMatchObject({ outcome: "ignored" });
     expect(String(result.body.reason)).toContain("event-not-handled");
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a route rejection keeps its reason in the response and the delivery record", () => {
@@ -148,7 +148,7 @@ describe("shared delivery handler", () => {
     // 同一条 delivery 重投时认得出来：忽略也落库，不是"什么都没发生"。
     expect(deliver(delivery({ body: draft }))).toEqual({ status: 200, body: { outcome: "duplicate" } });
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a delivery from a hook outside the allowlist is rejected", () => {
@@ -158,7 +158,7 @@ describe("shared delivery handler", () => {
 
     expect(result).toEqual({ status: 401, body: { error: "hook id not allowed" } });
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a full queue drops the delivery instead of growing", () => {
@@ -170,6 +170,6 @@ describe("shared delivery handler", () => {
     expect(second.status).toBe(200);
     expect(second.body).toMatchObject({ outcome: "dropped" });
     expect(listJobs(db)).toHaveLength(1);
-    db.close();
+    db.$client.close();
   });
 });

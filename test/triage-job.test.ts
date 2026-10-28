@@ -234,7 +234,7 @@ describe("triage job", () => {
 
     const events = listJobEvents(db, "triage-1").map((event) => event.detail ?? "");
     expect(events.some((detail) => detail.includes("rejected=[made-up-label]"))).toBe(true);
-    db.close();
+    db.$client.close();
   });
 
   test("applies only labels that are missing and inside the closed set", async () => {
@@ -247,7 +247,7 @@ describe("triage job", () => {
     expect(labelPosts[0]!.body).toEqual({ labels: ["bug"] });
     // 没有创建任何 label：配置里的 label 仓库中都已经存在。
     expect(state.calls.filter((call) => call.url.endsWith(`/repos/${REPO}/labels`) && call.method === "POST")).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("does not re-post a label the issue already has", async () => {
@@ -256,7 +256,7 @@ describe("triage job", () => {
 
     expect(outcome).toMatchObject({ status: "succeeded" });
     expect(state.calls.filter((call) => call.method === "POST")).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("falls back to the fallback label for a low-confidence answer", async () => {
@@ -267,7 +267,7 @@ describe("triage job", () => {
     const labelPosts = state.calls.filter((call) => call.method === "POST" && call.url.endsWith(`/issues/${ISSUE}/labels`));
     expect(labelPosts[0]!.body).toEqual({ labels: ["needs-triage"] });
     expect(getIssueState(db, REPO, ISSUE)).toMatchObject({ intent: "question", confidence: 0.2 });
-    db.close();
+    db.$client.close();
   });
 
   test("applies nothing when the fallback label does not exist in the repository", async () => {
@@ -275,7 +275,7 @@ describe("triage job", () => {
     const { outcome, db } = await runTriage(makeConfig({ dryRun: false }));
     expect(outcome).toMatchObject({ status: "succeeded" });
     expect(state.calls.filter((call) => call.method === "POST")).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("creates a missing configured label only when allowed", async () => {
@@ -290,7 +290,7 @@ describe("triage job", () => {
     expect(created[0]!.body).toMatchObject({ name: "feature", color: "0e8a16" });
     const applied = state.calls.filter((call) => call.method === "POST" && call.url.endsWith(`/issues/${ISSUE}/labels`));
     expect(applied[0]!.body).toEqual({ labels: ["feature"] });
-    db.close();
+    db.$client.close();
   });
 
   test("drops a label that is configured but absent from the repository when creation is off", async () => {
@@ -325,7 +325,7 @@ describe("triage job", () => {
     );
     expect(outcome).toMatchObject({ status: "skipped", reason: "association-not-allowed:NONE" });
     expect(state.prompts).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("stops when the repository hit its daily triage cap", async () => {
@@ -368,18 +368,18 @@ describe("triage job", () => {
     await loop.runOnce(); // 先跑 triage-earlier
     await loop.runOnce(); // triage-1 必须被上限拦下
 
-    const earlier = db.query("select status, error from jobs where id = 'triage-earlier'").get() as {
+    const earlier = db.$client.query("select status, error from jobs where id = 'triage-earlier'").get() as {
       status: string;
       error: string | null;
     };
-    const second = db.query("select status, reason from jobs where id = 'triage-1'").get() as {
+    const second = db.$client.query("select status, reason from jobs where id = 'triage-1'").get() as {
       status: string;
       reason: string;
     };
     expect(earlier.status).toBe("succeeded");
     expect(second).toMatchObject({ status: "skipped", reason: "daily-cap:2" });
     expect(state.prompts).toHaveLength(1); // 只有第一个 job 走到了模型
-    db.close();
+    db.$client.close();
   });
 
   test("skips closed, locked and pull-request issues", async () => {

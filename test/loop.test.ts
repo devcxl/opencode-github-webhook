@@ -37,7 +37,7 @@ describe("worker loop: bounded retries", () => {
     const { db, loop } = setupHandler(() => ({ status: "expired", reason: "session-timeout" }));
 
     await loop.runOnce();
-    const afterFirst = db.query("select status, attempts, reason from jobs where id = 'job-1'").get() as {
+    const afterFirst = db.$client.query("select status, attempts, reason from jobs where id = 'job-1'").get() as {
       status: string;
       attempts: number;
       reason: string;
@@ -47,54 +47,54 @@ describe("worker loop: bounded retries", () => {
     expect(afterFirst.reason).toContain("retry after session-timeout");
 
     await loop.runOnce();
-    const afterSecond = db.query("select status, attempts from jobs where id = 'job-1'").get() as {
+    const afterSecond = db.$client.query("select status, attempts from jobs where id = 'job-1'").get() as {
       status: string;
       attempts: number;
     };
     expect(afterSecond).toMatchObject({ status: "expired", attempts: 2 });
     expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("requeued");
-    db.close();
+    db.$client.close();
   });
 
   test("does not retry a budget stop (it would breach again)", async () => {
     const { db, loop } = setupHandler(() => ({ status: "expired", reason: "budget" }));
     await loop.runOnce();
-    const job = db.query("select status, attempts, reason from jobs where id = 'job-1'").get() as {
+    const job = db.$client.query("select status, attempts, reason from jobs where id = 'job-1'").get() as {
       status: string;
       attempts: number;
       reason: string;
     };
     expect(job).toMatchObject({ status: "expired", attempts: 1, reason: "budget" });
-    db.close();
+    db.$client.close();
   });
 
   test("does not retry a moved job that already used its attempts", async () => {
     const { db, loop } = setupHandler(() => ({ status: "expired", reason: "session-timeout" }));
     await loop.runOnce();
     await loop.runOnce();
-    const job = db.query("select status, attempts from jobs where id = 'job-1'").get() as {
+    const job = db.$client.query("select status, attempts from jobs where id = 'job-1'").get() as {
       status: string;
       attempts: number;
     };
     expect(job).toMatchObject({ status: "expired", attempts: 2 });
-    db.close();
+    db.$client.close();
   });
 
   test("does not retry a failed job", async () => {
     const { db, loop } = setupHandler(() => ({ status: "failed", reason: "invalid-output" }));
     await loop.runOnce();
-    const job = db.query("select status, attempts from jobs where id = 'job-1'").get() as {
+    const job = db.$client.query("select status, attempts from jobs where id = 'job-1'").get() as {
       status: string;
       attempts: number;
     };
     expect(job).toMatchObject({ status: "failed", attempts: 1 });
-    db.close();
+    db.$client.close();
   });
 
   test("a successful job is finished as usual", async () => {
     const { db, loop } = setupHandler(() => ({ status: "succeeded" }));
     await loop.runOnce();
-    expect(db.query("select status from jobs where id = 'job-1'").get()).toMatchObject({ status: "succeeded" });
-    db.close();
+    expect(db.$client.query("select status from jobs where id = 'job-1'").get()).toMatchObject({ status: "succeeded" });
+    db.$client.close();
   });
 });

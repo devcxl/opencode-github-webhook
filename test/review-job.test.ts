@@ -295,7 +295,7 @@ describe("review job", () => {
     const events = listJobEvents(db, "job-1").map((event) => event.kind);
     expect(events).toContain("guard-active");
     expect(events).toContain("dry-run-publish");
-    db.close();
+    db.$client.close();
   });
 
   test("publishes one COMMENT review with the locatable comments and degrades the rest", async () => {
@@ -318,14 +318,14 @@ describe("review job", () => {
     expect(body.body).not.toContain("低于阈值");
     const stored = getJob(db, "job-1")!;
     expect(stored).toMatchObject({ status: "succeeded", reason: "published", sessionId: "ses_test_1" });
-    db.close();
+    db.$client.close();
   });
 
   test("skips a pull request that already carries our review marker", async () => {
     makeFakes({ text: VALID_TEXT, reviews: [{ id: 1, state: "COMMENTED", body: `x\n<!-- ghw:review:${HEAD_SHA} -->`, user: { login: "devcxl" }, commit_id: HEAD_SHA }] });
     const { outcome, db } = await runJob(makeConfig({ dryRun: false }));
     expect(outcome).toMatchObject({ status: "skipped", reason: "already-reviewed" });
-    db.close();
+    db.$client.close();
   });
 
   test("fails closed when the guard hooks are not active and never prompts", async () => {
@@ -333,7 +333,7 @@ describe("review job", () => {
     const { outcome, db } = await runJob(makeConfig());
     expect(outcome).toMatchObject({ status: "failed", reason: "guard-not-active" });
     expect(fakes.prompts).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("recovers with one corrective prompt after an invalid answer", async () => {
@@ -342,21 +342,21 @@ describe("review job", () => {
     expect(outcome).toMatchObject({ status: "skipped", reason: "dry-run" });
     expect(fakes.prompts).toHaveLength(2);
     expect(fakes.prompts[1]!.text).toContain("did not contain a JSON block");
-    db.close();
+    db.$client.close();
   });
 
   test("gives up after a second invalid answer", async () => {
     makeFakes({ text: ["nope", "still nope"] });
     const { outcome, db } = await runJob(makeConfig());
     expect(outcome).toMatchObject({ status: "failed", reason: "invalid-output" });
-    db.close();
+    db.$client.close();
   });
 
   test("applies the size gate from freshly fetched pull request data", async () => {
     makeFakes({ text: VALID_TEXT, pr: { changed_files: 500 } });
     const { outcome, db } = await runJob(makeConfig());
     expect(outcome).toMatchObject({ status: "skipped", reason: "too-many-files:500" });
-    db.close();
+    db.$client.close();
   });
 
   test("stops a review that costs more than one job may, and explains it on the pull request", async () => {
@@ -371,7 +371,7 @@ describe("review job", () => {
     expect(String(notice.body)).toContain("单任务上限");
     expect(String(notice.body)).toContain("<!-- ghw:job-1 -->");
     expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("budget-notice");
-    db.close();
+    db.$client.close();
   });
 
   test("does not start a review once today's spend reached the daily ceiling", async () => {
@@ -386,7 +386,7 @@ describe("review job", () => {
     const comments = fakes.githubCalls.filter((call) => call.method === "POST" && call.url.includes("/issues/7/comments"));
     expect(comments).toHaveLength(1);
     expect(String((comments[0]!.body as { body?: string }).body)).toContain("日上限");
-    db.close();
+    db.$client.close();
   });
 
   test("skips a closed or draft pull request", async () => {

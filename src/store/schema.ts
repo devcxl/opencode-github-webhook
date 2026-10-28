@@ -10,6 +10,9 @@ import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from
  *
  * 注意：`drizzle-kit` 会用 esbuild 直接加载本文件，所以这里不能 import 项目里的其他模块
  * （跨文件 import 在它的加载器下不保证可用）。
+ *
+ * `enum` 只影响 TypeScript 侧的类型（列在 SQL 里仍是 `text`），所以行类型能直接表达
+ * "状态只能是这几个值之一"，而不用另写一套联合类型。
  */
 
 /** 一次 webhook 投递（design §4）。`via` 记录它从哪条入口进来：`http` 或 `forward`。 */
@@ -21,9 +24,9 @@ export const deliveries = sqliteTable("deliveries", {
   hookId: text("hook_id"),
   sender: text("sender"),
   receivedAt: integer("received_at").notNull(),
-  outcome: text("outcome").notNull(),
+  outcome: text("outcome", { enum: ["accepted", "duplicate", "ignored", "dropped", "rejected"] }).notNull(),
   reason: text("reason"),
-  via: text("via"),
+  via: text("via", { enum: ["http", "forward"] }),
 });
 
 /** 一个待办作业（design §4）。`payload` 是 webhook 原始 payload 的 JSON 文本。 */
@@ -38,7 +41,7 @@ export const jobs = sqliteTable(
     headSha: text("head_sha"),
     dedupeKey: text("dedupe_key").notNull(),
     priority: integer("priority").notNull(),
-    status: text("status").notNull(),
+    status: text("status", { enum: ["queued", "running", "succeeded", "failed", "skipped", "expired"] }).notNull(),
     attempts: integer("attempts").notNull().default(0),
     reason: text("reason"),
     payload: text("payload").notNull(),

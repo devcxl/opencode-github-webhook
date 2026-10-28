@@ -5,7 +5,7 @@
  * 闭包；同一件事（在哪儿开工作树、目录怎么准备、测试怎么跑）被描述了三遍。现在它是一份形状：
  * 上层的 `createJobHandlers` 构造它一次，handler 只声明自己用哪几项。
  */
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
@@ -69,7 +69,7 @@ export interface JobDeps {
 
 /** handler 每次运行拿到的进程级上下文；与 job 无关的部分（db/logger/signal）由循环层提供。 */
 export interface JobRunContext {
-  db: Database;
+  db: StoreDatabase;
   logger: Logger;
   signal: AbortSignal;
 }

@@ -1,13 +1,17 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { eq, sql } from "drizzle-orm";
 import {
   applyMigrations,
   assertSchemaMatches,
   baselineExistingDatabase,
   createStoreDatabase,
   hasMigrationsTable,
+  type StoreDatabase,
+  type StoreHandle,
 } from "./migrations.ts";
+import { jobEvents } from "./schema.ts";
 
 /**
  * 历史 DDL —— **drizzle 接管之前**本仓库建库用的手写 schema（schema v1，2026-10 之前）。
@@ -111,7 +115,7 @@ export class StorageUnavailableError extends Error {
  *
  * 失败一律抛 `StorageUnavailableError`，并且不留下一只开着的句柄。
  */
-export function openDatabase(path: string): Database {
+export function openDatabase(path: string): StoreDatabase {
   mkdirSync(dirname(path), { recursive: true });
   let db: Database | undefined;
   try {
@@ -126,7 +130,7 @@ export function openDatabase(path: string): Database {
       { cause: error },
     );
   }
-  return db;
+  return createStoreDatabase(db);
 }
 
 /**
@@ -206,22 +210,32 @@ function migrateJobWorktreeColumn(db: Database): void {
  * 给 job 追加一条阶段事件（design §10 的阶段时间线）。seq 取当前最大值 +1：同一 job 的事件
  * 由写入顺序定序，不依赖数据库自增。
  */
-export function appendJobEvent(db: Database, jobId: string, kind: string, detail?: string, now = Date.now()): void {
-  const row = db.query("select coalesce(max(seq), 0) + 1 as next from job_events where job_id = ?").get(jobId) as {
-    next: number;
-  };
-  db.run("insert into job_events (job_id, seq, ts, kind, detail) values (?, ?, ?, ?, ?)", [
-    jobId,
-    row.next,
-    now,
-    kind,
-    detail ?? null,
-  ]);
+export function appendJobEvent(
+  db: StoreHandle,
+  jobId: string,
+  kind: string,
+  detail?: string,
+  now = Date.now(),
+): void {
+  const row = db
+    .select({ next: sql<number>`coalesce(max(${jobEvents.seq}), 0) + 1` })
+    .from(jobEvents)
+    .where(eq(jobEvents.jobId, jobId))
+    .get();
+  db.insert(jobEvents)
+    .values({ jobId, seq: row?.next ?? 1, ts: now, kind, detail: detail ?? null })
+    .run();
 }
 
 /** 按 seq 顺序读出某个 job 的全部事件。 */
-export function listJobEvents(db: Database, jobId: string): { ts: number; kind: string; detail: string | null }[] {
+export function listJobEvents(
+  db: StoreHandle,
+  jobId: string,
+): { ts: number; kind: string; detail: string | null }[] {
   return db
-    .query("select ts, kind, detail from job_events where job_id = ? order by seq")
-    .all(jobId) as { ts: number; kind: string; detail: string | null }[];
+    .select({ ts: jobEvents.ts, kind: jobEvents.kind, detail: jobEvents.detail })
+    .from(jobEvents)
+    .where(eq(jobEvents.jobId, jobId))
+    .orderBy(jobEvents.seq)
+    .all();
 }

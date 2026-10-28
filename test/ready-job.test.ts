@@ -313,7 +313,7 @@ describe("ready job: reply path", () => {
     expect(events).toContain("authorized");
     expect(events).toContain("intent");
     expect(events).toContain("comment-posted");
-    db.close();
+    db.$client.close();
   });
 
   test("classifies first when the intent is unknown, then answers", async () => {
@@ -324,7 +324,7 @@ describe("ready job: reply path", () => {
     expect(state.sessions).toHaveLength(2);
     expect(state.sessions[0]).toMatchObject({ agent: "gh-triage", directory: "/tmp/ghw-test-scratch/devcxl__xxxxxxxx" });
     expect(state.sessions[1]!.title).toContain("Answer issue #11");
-    db.close();
+    db.$client.close();
   });
 
   test("reuses a stored classification, so the model is asked once", async () => {
@@ -353,7 +353,7 @@ describe("ready job: reply path", () => {
     expect(state.calls.filter((call) => call.method === "POST")).toHaveLength(0);
     const events = listJobEvents(db, "ready-1").map((event) => event.detail ?? "");
     expect(events.some((detail) => detail.includes("answered"))).toBe(true);
-    db.close();
+    db.$client.close();
   });
 
   test("needs_info asks for what is missing instead of answering", async () => {
@@ -395,7 +395,7 @@ describe("ready job: budget ceilings", () => {
     const events = listJobEvents(db, "ready-1").map((event) => event.kind);
     expect(events).toContain("budget-exceeded");
     expect(events).toContain("budget-notice");
-    db.close();
+    db.$client.close();
   });
 
   test("refuses to start once today's spending reached the ceiling", async () => {
@@ -411,7 +411,7 @@ describe("ready job: budget ceilings", () => {
     const posts = state.calls.filter((call) => call.method === "POST");
     expect(posts).toHaveLength(1);
     expect(String(posts[0]!.body.body)).toContain("日上限");
-    db.close();
+    db.$client.close();
   });
 });
 
@@ -425,7 +425,7 @@ describe("ready job: authorisation and routing of non-questions", () => {
     expect(state.prompts).toHaveLength(0);
     expect(state.calls.filter((call) => call.method === "POST")).toHaveLength(0);
     expect(state.provisioned).toEqual([]);
-    db.close();
+    db.$client.close();
   });
 
   test("a non-collaborator (404) is treated as having no permission", async () => {

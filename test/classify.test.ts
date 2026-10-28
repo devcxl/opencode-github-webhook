@@ -148,7 +148,7 @@ describe("classifyIssue", () => {
       "idle",
       "classified",
     ]);
-    db.close();
+    db.$client.close();
   });
 
   test("asks exactly once more when the answer does not match the contract", async () => {
@@ -160,7 +160,7 @@ describe("classifyIssue", () => {
     expect(result.intent).toBe("question");
     expect(state.prompts).toHaveLength(2);
     expect(state.prompts[1]).toContain("did not contain a JSON block");
-    db.close();
+    db.$client.close();
   });
 
   test("gives up after a second invalid answer and says why", async () => {
@@ -172,7 +172,7 @@ describe("classifyIssue", () => {
     expect(failure).toMatchObject({ status: "failed", reason: "invalid-output", sessionId: "ses_classify_1" });
     // 回答不可用时不留任何持久化痕迹。
     expect(getIssueState(db, FACTS.repo, FACTS.number)).toBeNull();
-    db.close();
+    db.$client.close();
   });
 
   test("maps a timeout to a retryable failure and interrupts the session", async () => {
@@ -182,7 +182,7 @@ describe("classifyIssue", () => {
     const failure = await run(db).catch((error: unknown) => error);
     expect(failure).toMatchObject({ status: "expired", reason: "session-timeout" });
     expect(state.interrupts).toEqual(["ses_classify_1"]);
-    db.close();
+    db.$client.close();
   });
 
   test("distinguishes a timeout during the corrective round", async () => {
@@ -191,7 +191,7 @@ describe("classifyIssue", () => {
 
     const failure = await run(db).catch((error: unknown) => error);
     expect(failure).toMatchObject({ status: "expired", reason: "session-timeout-retry" });
-    db.close();
+    db.$client.close();
   });
 
   test("fails closed without prompting when the guard is not active", async () => {
@@ -201,7 +201,7 @@ describe("classifyIssue", () => {
     const failure = await run(db).catch((error: unknown) => error);
     expect(failure).toMatchObject({ status: "failed", reason: "guard-not-active" });
     expect(state.prompts).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("reuses a fresh classification instead of paying for another session", async () => {
@@ -215,7 +215,7 @@ describe("classifyIssue", () => {
     expect(reused).toMatchObject({ intent: "bug", confidence: 0.9, reused: true });
     expect(reused.sessionId).toBeUndefined();
     expect(state.created).toHaveLength(sessionsAfterFirst); // 没有第二个 session
-    db.close();
+    db.$client.close();
   });
 
   test("ignores a stored classification that is too old", async () => {
@@ -229,7 +229,7 @@ describe("classifyIssue", () => {
     expect(
       storedClassification(db, { repo: FACTS.repo, number: FACTS.number, bodyHash: HASH, maxAgeMs: -1 }),
     ).toBeNull();
-    db.close();
+    db.$client.close();
   });
 
   test("does not reuse a classification once the issue content changed", async () => {
@@ -245,7 +245,7 @@ describe("classifyIssue", () => {
     expect(state.created).toHaveLength(2);
     // 状态现在描述的是刚完成分类的内容。
     expect(getIssueState(db, FACTS.repo, FACTS.number)).toMatchObject({ intent: "question", bodyHash: editedHash });
-    db.close();
+    db.$client.close();
   });
 
   test("passes the issue text and label set through, wrapped as untrusted data", async () => {
@@ -258,7 +258,7 @@ describe("classifyIssue", () => {
     expect(prompt).toContain("App crashes on empty input");
     expect(prompt).toContain("`bug`");
     expect(state.created[0]).toMatchObject({ agent: "gh-triage", directory: "/tmp/ghw-test-scratch/devcxl__xxxxxxxx" });
-    db.close();
+    db.$client.close();
   });
 });
 

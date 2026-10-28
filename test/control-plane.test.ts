@@ -71,7 +71,7 @@ describe("control plane status", () => {
     // 空库时 ingress 为空数组，而不是缺字段：消费者不必区分"没有数据"和"字段不存在"。
     expect(output.ingress).toEqual([]);
     await control!.dispose();
-    db.close();
+    db.$client.close();
   });
 
   test("reports the forward channel per repository", async () => {
@@ -110,7 +110,7 @@ describe("control plane status", () => {
       },
     ]);
     await control!.dispose();
-    db.close();
+    db.$client.close();
   });
 
   test("reports the guardrail aggregate for the whole process", async () => {
@@ -136,7 +136,7 @@ describe("control plane status", () => {
     expect(output.storage).toEqual({ available: true, error: null });
     resetGuardRegistry();
     await control!.dispose();
-    db.close();
+    db.$client.close();
   });
 
   test("a degraded control plane reports why storage is unavailable", async () => {

@@ -68,21 +68,21 @@ describe("receiver (request path)", () => {
     const response = await receiver.handle(new Request("http://127.0.0.1:8080/healthz"));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: "unbound" });
-    db.close();
+    db.$client.close();
   });
 
   test("404 for an unknown path and 405 for the wrong method", async () => {
     const { receiver, db } = setup();
     expect((await receiver.handle(signedRequest({ path: "/nope" }))).status).toBe(404);
     expect((await receiver.handle(signedRequest({ method: "GET" }))).status).toBe(405);
-    db.close();
+    db.$client.close();
   });
 
   test("400 when the GitHub headers are missing", async () => {
     const { receiver, db } = setup();
     expect((await receiver.handle(signedRequest({ event: null }))).status).toBe(400);
     expect((await receiver.handle(signedRequest({ delivery: null }))).status).toBe(400);
-    db.close();
+    db.$client.close();
   });
 
   test("401 for a bad signature and nothing is enqueued", async () => {
@@ -90,7 +90,7 @@ describe("receiver (request path)", () => {
     const response = await receiver.handle(signedRequest({ signature: "sha256=deadbeef" }));
     expect(response.status).toBe(401);
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("401 for a tampered body", async () => {
@@ -98,7 +98,7 @@ describe("receiver (request path)", () => {
     const signature = computeSignature(SECRET, new TextEncoder().encode("original"));
     const response = await receiver.handle(signedRequest({ body: PAYLOAD, signature }));
     expect(response.status).toBe(401);
-    db.close();
+    db.$client.close();
   });
 
   test("202 plus a review job for a routed delivery", async () => {
@@ -115,7 +115,7 @@ describe("receiver (request path)", () => {
     expect(second.status).toBe(200);
     expect(await second.json()).toMatchObject({ outcome: "duplicate" });
     expect(countQueued(db)).toBe(1);
-    db.close();
+    db.$client.close();
   });
 
   test("a repeat of the same business key is reported as ignored", async () => {
@@ -124,7 +124,7 @@ describe("receiver (request path)", () => {
     const response = await receiver.handle(signedRequest({ delivery: "delivery-2" }));
     expect(await response.json()).toMatchObject({ outcome: "ignored" });
     expect(countQueued(db)).toBe(1);
-    db.close();
+    db.$client.close();
   });
 
   test("an unroutable event is recorded but not queued", async () => {
@@ -133,7 +133,7 @@ describe("receiver (request path)", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ outcome: "ignored", reason: "event-not-handled:push" });
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a pull request from an unconfigured repository is ignored", async () => {
@@ -144,7 +144,7 @@ describe("receiver (request path)", () => {
     );
     expect(await response.json()).toMatchObject({ outcome: "ignored", reason: "repo-not-configured:someone/else" });
     expect(countQueued(db)).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a draft pull request is ignored", async () => {
@@ -154,7 +154,7 @@ describe("receiver (request path)", () => {
       signedRequest({ body, signature: computeSignature(SECRET, new TextEncoder().encode(body)) }),
     );
     expect(await response.json()).toMatchObject({ outcome: "ignored", reason: "draft" });
-    db.close();
+    db.$client.close();
   });
 
   test("400 when the payload is not JSON", async () => {
@@ -164,7 +164,7 @@ describe("receiver (request path)", () => {
       signedRequest({ body, signature: computeSignature(SECRET, new TextEncoder().encode(body)) }),
     );
     expect(response.status).toBe(400);
-    db.close();
+    db.$client.close();
   });
 
   test("enforces the hook id allowlist when configured", async () => {
@@ -172,7 +172,7 @@ describe("receiver (request path)", () => {
     expect((await receiver.handle(signedRequest())).status).toBe(401);
     expect((await receiver.handle(signedRequest({ hookId: "111" }))).status).toBe(401);
     expect((await receiver.handle(signedRequest({ hookId: "999" }))).status).toBe(202);
-    db.close();
+    db.$client.close();
   });
 
   test("drops deliveries when the queue is full", async () => {
@@ -183,7 +183,7 @@ describe("receiver (request path)", () => {
       signedRequest({ body, delivery: "delivery-2", signature: computeSignature(SECRET, new TextEncoder().encode(body)) }),
     );
     expect(await response.json()).toMatchObject({ outcome: "dropped", reason: "queue-full" });
-    db.close();
+    db.$client.close();
   });
 });
 
@@ -210,7 +210,7 @@ describe("receiver (http ingress switch)", () => {
     expect(lines.some((line) => line.msg.includes("监听已绑定"))).toBe(false);
     expect(lines.some((line) => line.msg.includes("绑定失败"))).toBe(false);
     receiver.stop();
-    db.close();
+    db.$client.close();
   });
 });
 
@@ -225,6 +225,6 @@ describe("receiver (socket)", () => {
     expect(await response.json()).toMatchObject({ status: "listening", port });
     receiver.stop();
     expect(receiver.listening).toBe(false);
-    db.close();
+    db.$client.close();
   });
 });

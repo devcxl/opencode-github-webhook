@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema.ts";
@@ -21,6 +22,17 @@ import * as schema from "./schema.ts";
  * `$client` 是底下那个 `bun:sqlite` 实例——少数场合（例如查 pragma）需要直接用它。
  */
 export type StoreDatabase = BunSQLiteDatabase<typeof schema> & { $client: Database };
+
+/**
+ * 存储层函数真正需要的那部分句柄：查询构造器 + 事务。
+ *
+ * 数据库句柄与**事务句柄**都满足它——所以同一个函数既能接受 `db`，也能接受事务里的 `tx`，
+ * 不必为了事务另写一份实现，也就不需要任何类型断言。
+ */
+export type StoreHandle = Pick<
+  BaseSQLiteDatabase<"sync", void, typeof schema>,
+  "select" | "insert" | "update" | "delete" | "transaction"
+>;
 
 /** 迁移产物目录。 */
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url));

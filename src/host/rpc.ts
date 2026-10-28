@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import { Rpc } from "@opencode/plugin";
 import { z } from "zod";
 import type { Config } from "../config.ts";
@@ -101,7 +101,7 @@ export const controlDefinition = Rpc.define({
  */
 export async function registerControlPlane(options: {
   ctx: { rpc: { register: Function } };
-  db: Database;
+  db: StoreDatabase;
   logger: Logger;
   receiver: Receiver;
   loop: WorkerLoop;

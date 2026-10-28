@@ -219,7 +219,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("an unsigned frame is refused: no job, and the receipt says 401", async () => {
@@ -236,7 +236,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("the same delivery over the channel and over HTTP is one job, not two", async () => {
@@ -263,7 +263,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("an allowlist that does not name our own hook still lets its deliveries through", async () => {
@@ -280,7 +280,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("sweeps the dev webhooks an earlier run left behind, and deletes its own on stop", async () => {
@@ -309,7 +309,7 @@ describe("forward channel", () => {
     expect(channel.status()[0]!.state).toBe("stopped");
     expect(calls.some((call) => call.method === "GET" && call.path.endsWith("/hooks"))).toBe(true);
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a sweep that cannot list hooks is logged and does not stop the channel", async () => {
@@ -324,7 +324,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a cleanup that fails is only logged", async () => {
@@ -337,7 +337,7 @@ describe("forward channel", () => {
     expect(server.steps.filter((step) => step.kind === "delete").map((step) => step.detail)).toContain("42");
     expect(channel.status()[0]!.state).toBe("stopped");
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("an abnormal disconnect is retried with backoff, and events keep flowing after the reconnect", async () => {
@@ -356,7 +356,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a clean server-side close is not fought: no reconnect, state stopped", async () => {
@@ -370,7 +370,7 @@ describe("forward channel", () => {
     expect(server.connections()).toBe(1);
     expect(channel.status()[0]!.state).toBe("stopped");
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a 403 from the forwarding feature marks the repository unavailable and stops retrying", async () => {
@@ -383,7 +383,7 @@ describe("forward channel", () => {
 
     expect(calls).toHaveLength(afterGiveUp);
     expect(channel.status()[0]!.lastError).toContain("403");
-    db.close();
+    db.$client.close();
   });
 
   test("status carries the last event and when it arrived", async () => {
@@ -401,7 +401,7 @@ describe("forward channel", () => {
     });
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("the token and the webhook secret never reach the log", async () => {
@@ -418,7 +418,7 @@ describe("forward channel", () => {
 
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a frame spelled with different key casing is still understood", async () => {
@@ -437,7 +437,7 @@ describe("forward channel", () => {
     expect(channel.status()[0]!.received).toBe(1);
     await channel.stop();
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a hook GitHub already removed is not an error (cleaning up twice is safe)", async () => {
@@ -458,7 +458,7 @@ describe("forward channel", () => {
     expect(lines.some((line) => line.level === "warn" && line.msg.includes("无法删除 dev webhook"))).toBe(false);
     expect(lines.some((line) => line.msg.includes("已释放 dev webhook"))).toBe(true);
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("stopping while the channel is waiting out a reconnect still deletes the hook", async () => {
@@ -477,7 +477,7 @@ describe("forward channel", () => {
     expect(server.connections()).toBe(1); // 挂起的重连被取消，而不是被执行
     expect(channel.status()[0]!.state).toBe("stopped");
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("a 403 while activating the hook is reported as unavailable, not as starting forever", async () => {
@@ -490,7 +490,7 @@ describe("forward channel", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(server.connections()).toBe(1); // 没有重连循环
     server.close();
-    db.close();
+    db.$client.close();
   });
 
   test("dry run never touches the repository: no hook is created", async () => {
@@ -501,7 +501,7 @@ describe("forward channel", () => {
 
     expect(calls).toHaveLength(0);
     expect(channel.status()[0]).toMatchObject({ state: "stopped", hookId: null });
-    db.close();
+    db.$client.close();
   });
 
   test("a disabled channel does nothing at all", async () => {
@@ -512,6 +512,6 @@ describe("forward channel", () => {
 
     expect(calls).toHaveLength(0);
     expect(channel.status()[0]!.state).toBe("disabled");
-    db.close();
+    db.$client.close();
   });
 });

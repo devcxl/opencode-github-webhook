@@ -1,6 +1,6 @@
 // 所有 job 共用的会话执行器：激活闸门、按消息 id 等待回答、只纠正一轮、预算上限与失败映射，
 // 各 job handler 提供自己的 prompt、schema 与工作目录，其余机制都在这里统一。
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { z } from "zod";
 import type { Logger } from "../log.ts";
 import { parseContract } from "../output/parse.ts";
@@ -17,7 +17,7 @@ export interface ContractSessionDeps {
 }
 
 export interface BudgetLimits {
-  db: Database;
+  db: StoreDatabase;
   /** 本会话所属的任务类型；消耗记在这个类型下。 */
   kind: string;
   /** 单个会话消耗超过这个值就中止。 */
@@ -31,7 +31,7 @@ export interface BudgetLimits {
 
 /** 把配置的上限映射成执行器要的 budget 结构，绑定某一任务类型。 */
 export function budgetLimits(
-  db: Database,
+  db: StoreDatabase,
   kind: string,
   limits: { perJobUsd: number; dailyUsd: number; perJobTokens: number; dailyTokens: number },
 ): BudgetLimits {
@@ -80,7 +80,7 @@ export class ContractSessionError extends Error {
 }
 
 export interface ContractSessionInput<T> {
-  db: Database;
+  db: StoreDatabase;
   jobId: string;
   title: string;
   agent: string;

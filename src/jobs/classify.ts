@@ -1,6 +1,6 @@
 // issue 分类的唯一实现：跑一次 triage 契约会话，把回答按契约校验后落库。
 // triage job 与 ready 流程都走这里，两条流程才不会对同一个 issue 得出不同判断。
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Logger } from "../log.ts";
 import { triageResult, type TriageLabel } from "../output/schema.ts";
 import { buildTriagePrompt, TRIAGE_RETRY_PROMPT } from "../prompt/triage.ts";
@@ -46,7 +46,7 @@ export interface Classification {
 }
 
 export interface ClassifyInput {
-  db: Database;
+  db: StoreDatabase;
   jobId: string;
   facts: IssueFacts;
   /** issue 的内容标识；落库后，之后的运行才能复用这次分类。 */
@@ -82,7 +82,7 @@ export function selectLabels(
 type ReuseMiss = "no-state" | "body-changed" | "expired";
 
 function inspectStoredClassification(
-  db: Database,
+  db: StoreDatabase,
   input: { repo: string; number: number; bodyHash: string; now?: number; maxAgeMs?: number },
 ): { stored: { intent: string; confidence: number } | null; miss: ReuseMiss | null } {
   const state = getIssueState(db, input.repo, input.number);
@@ -98,7 +98,7 @@ function inspectStoredClassification(
  * 或已过期不可信。
  */
 export function storedClassification(
-  db: Database,
+  db: StoreDatabase,
   input: { repo: string; number: number; bodyHash: string; now?: number; maxAgeMs?: number },
 ): { intent: string; confidence: number } | null {
   return inspectStoredClassification(db, input).stored;

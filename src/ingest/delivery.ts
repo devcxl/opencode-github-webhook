@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import { route } from "../router/route.ts";
@@ -67,7 +67,7 @@ function readEventFacts(headers: Headers, payload: unknown): EventFacts {
  */
 export function createDeliveryHandler(options: {
   config: Config;
-  db: Database;
+  db: StoreDatabase;
   logger: Logger;
   secret: string;
   /** 这条入口是谁。落进 deliveries.via，用来回答"两套入口各自还用不用"。 */

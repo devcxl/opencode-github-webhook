@@ -183,7 +183,7 @@ async function runImplementJob(
     targetNumber: ISSUE,
     headSha: null,
   });
-  const job = db.query("select * from jobs where id = ?").get(jobId) as never;
+  const job = db.$client.query("select * from jobs where id = ?").get(jobId) as never;
 
   const github = createGitHubClient({
     apiBase: "https://api.github.com",
@@ -272,7 +272,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     expect(
       (await runGitOrThrow(["worktree", "list"], { cwd: fixture.clone })).stdout.includes("job-1"),
     ).toBe(false);
-    db.close();
+    db.$client.close();
   });
 
   test("dry run prints the branch, the commit range and the real test result", async () => {
@@ -290,7 +290,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     expect(details).toContain("1 commits");
     expect(details).toContain("exit 0");
     expect(details).toContain("dry-run-publish gh-bot/issue-3: 1 commits, tests exit 0");
-    db.close();
+    db.$client.close();
   });
 
   test("a red test command fails the job with its own reason, not a generic failure", async () => {
@@ -302,7 +302,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     );
 
     expect(outcome).toMatchObject({ status: "failed", reason: "tests-failed", branch: "gh-bot/issue-3" });
-    db.close();
+    db.$client.close();
   });
 
   test("acknowledges before the session and publishes with the real numbers", async () => {
@@ -326,7 +326,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     };
     expect(published).toMatchObject({ branch: "gh-bot/issue-3", commits: 1, tests: 0 });
     expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("published");
-    db.close();
+    db.$client.close();
   });
 
   test("no acknowledgement when the switch is off", async () => {
@@ -358,7 +358,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     expect(state.prompts[1]).toContain("did not contain a JSON block");
     const published = state.published.find((entry) => entry.kind === "publish");
     expect(published).toBeDefined();
-    db.close();
+    db.$client.close();
   });
 
   test("an unchanged branch is not a deliverable", async () => {
@@ -385,7 +385,7 @@ describe("implement: real worktree, real branch, real test command", () => {
     const log = (await runGitOrThrow(["log", "--oneline", "main..gh-bot/issue-3"], { cwd: fixture.clone })).stdout;
     expect(log).toContain("left by the agent");
     expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("committed-leftovers");
-    db.close();
+    db.$client.close();
   });
 
   test("needs_info runs no test and publishes nothing", async () => {
@@ -400,7 +400,7 @@ describe("implement: real worktree, real branch, real test command", () => {
       .join("\n");
     expect(details).toContain("no-deliverable outcome=needs_info");
     expect(details).not.toContain("echo should-not-run");
-    db.close();
+    db.$client.close();
   });
 
   test("the whole path makes no GitHub call at all", async () => {

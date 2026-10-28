@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { Logger } from "../log.ts";
@@ -52,7 +52,7 @@ export interface ForwardChannel {
  */
 export function createForwardChannel(options: {
   config: Config;
-  db: Database;
+  db: StoreDatabase;
   logger: Logger;
   github: GitHubClient;
   secret: string;

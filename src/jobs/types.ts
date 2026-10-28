@@ -1,6 +1,6 @@
 // job handler 的公共契约：处理函数的入参上下文与返回结果形状。
 // 循环层只认这份形状：status 落库、reason 参与重试判定，directory / branch 留作现场线索。
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
 import type { Logger } from "../log.ts";
 import type { Job } from "../store/jobs.ts";
@@ -23,7 +23,7 @@ export interface JobOutcome {
 
 /** handler 运行时拿到的一切：库、配置、日志，以及循环 stop() 时会 abort 的信号。 */
 export interface JobHandlerContext {
-  db: Database;
+  db: StoreDatabase;
   config: Config;
   logger: Logger;
   signal: AbortSignal;

@@ -146,7 +146,7 @@ describe("contract session under budget ceilings", () => {
     expect(listJobEvents(db, "job-1").map((event) => event.kind)).toContain("budget-exceeded");
     // 花掉的钱照样入账：只统计成功任务的预算等于说谎。
     expect(budgetSummary(db, budgetDay(Date.now())).usd).toBeCloseTo(0.5, 6);
-    db.close();
+    db.$client.close();
   });
 
   test("refuses to start at all once today's ceiling is reached", async () => {
@@ -161,7 +161,7 @@ describe("contract session under budget ceilings", () => {
     expect((error as ContractSessionError).spend).toMatchObject({ usd: 5, limitUsd: 5, tripped: "usd" });
     expect(state.sessions).toHaveLength(0); // 什么都没启动
     expect(state.prompts).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("stops on the token ceiling even when the provider reports no cost", async () => {
@@ -181,7 +181,7 @@ describe("contract session under budget ceilings", () => {
       limitUsd: 1,
     });
     expect(state.interrupts).toEqual(["ses_budget_1"]);
-    db.close();
+    db.$client.close();
   });
 
   test("refuses to start once today's tokens reached the ceiling", async () => {
@@ -196,7 +196,7 @@ describe("contract session under budget ceilings", () => {
     expect(error).toMatchObject({ status: "expired", reason: "daily-cap" });
     expect((error as ContractSessionError).spend).toMatchObject({ tripped: "tokens", tokens: 100_000 });
     expect(state.sessions).toHaveLength(0);
-    db.close();
+    db.$client.close();
   });
 
   test("runs normally and records usage while under the ceilings", async () => {
@@ -210,7 +210,7 @@ describe("contract session under budget ceilings", () => {
     expect(summary).toMatchObject({ runs: 1, tokens: 700 });
     expect(summary.usd).toBeCloseTo(0.02, 6);
     expect(summary.byKind.review).toMatchObject({ runs: 1 });
-    db.close();
+    db.$client.close();
   });
 
   test("no budget configured means no ceiling and no accounting", async () => {
@@ -221,7 +221,7 @@ describe("contract session under budget ceilings", () => {
 
     expect(ok).toBe(true);
     expect(budgetSummary(db, budgetDay(Date.now())).runs).toBe(0);
-    db.close();
+    db.$client.close();
   });
 
   test("a session that outspends one job is stopped once and recorded in the job timeline", async () => {
@@ -236,6 +236,6 @@ describe("contract session under budget ceilings", () => {
     const exceeded = listJobEvents(db, "job-1").filter((event) => event.kind === "budget-exceeded");
     expect(exceeded).toHaveLength(1);
     expect(budgetSummary(db, budgetDay(Date.now())).usd).toBeGreaterThan(0);
-    db.close();
+    db.$client.close();
   });
 });

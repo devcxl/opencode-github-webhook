@@ -1,6 +1,6 @@
 // 预算中止的对外说明：生成说明文案、幂等地把评论发到 issue/PR 上，并把契约失败映射成 job outcome。
 // 由 review / triage / ready / implement 各路径共用，本身不跑任何流水线。
-import type { Database } from "bun:sqlite";
+import type { StoreDatabase } from "../store/migrations.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { commentMarker, createIssueComment, hasCommentMarker, listIssueComments } from "../github/issues.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
@@ -145,7 +145,7 @@ export async function handleContractFailure(
 export async function precheckDailyCap(
   deps: NoticeDeps,
   input: {
-    db: Database;
+    db: StoreDatabase;
     limits: { dailyUsd: number; dailyTokens: number };
     now: number;
     repo: string;

@@ -1,4 +1,6 @@
-import type { Database } from "bun:sqlite";
+import { and, count, eq, ne, sql } from "drizzle-orm";
+import type { StoreHandle } from "./migrations.ts";
+import { issueState, jobs } from "./schema.ts";
 
 /**
  * issue_state 读写：把 W2（triage）的结论——intent / confidence / body hash——落库，
@@ -6,58 +8,47 @@ import type { Database } from "bun:sqlite";
  */
 
 /** 一个 issue 的 triage 结论；`bodyHash` 用来判断正文是否已经变过。 */
-export interface IssueState {
-  repo: string;
-  number: number;
-  intent: string | null;
-  confidence: number | null;
-  bodyHash: string | null;
-  triagedAt: number | null;
-}
-
-interface IssueStateRow {
-  repo: string;
-  number: number;
-  intent: string | null;
-  confidence: number | null;
-  body_hash: string | null;
-  triaged_at: number | null;
-}
-
-function toIssueState(row: IssueStateRow): IssueState {
-  return {
-    repo: row.repo,
-    number: row.number,
-    intent: row.intent,
-    confidence: row.confidence,
-    bodyHash: row.body_hash,
-    triagedAt: row.triaged_at,
-  };
-}
+export type IssueState = typeof issueState.$inferSelect;
 
 /**
  * W2（triage）到 W3（`ready`）之间唯一的桥：triage 判出的 intent 决定一个 `ready` issue
  * 是走 implement 还是走答复（design §4）。
  */
 export function upsertIssueState(
-  db: Database,
+  db: StoreHandle,
   input: { repo: string; number: number; intent: string; confidence: number; bodyHash: string },
   now = Date.now(),
 ): void {
-  db.run(
-    `insert into issue_state (repo, number, intent, confidence, body_hash, triaged_at)
-     values (?, ?, ?, ?, ?, ?)
-     on conflict (repo, number) do update set
-       intent = excluded.intent, confidence = excluded.confidence,
-       body_hash = excluded.body_hash, triaged_at = excluded.triaged_at`,
-    [input.repo, input.number, input.intent, input.confidence, input.bodyHash, now],
-  );
+  db.insert(issueState)
+    .values({
+      repo: input.repo,
+      number: input.number,
+      intent: input.intent,
+      confidence: input.confidence,
+      bodyHash: input.bodyHash,
+      triagedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [issueState.repo, issueState.number],
+      set: {
+        intent: input.intent,
+        confidence: input.confidence,
+        bodyHash: input.bodyHash,
+        triagedAt: now,
+      },
+    })
+    .run();
 }
 
 /** 读某个 issue 的 triage 结论；没有记录返回 null（表示还没 triage 过）。 */
-export function getIssueState(db: Database, repo: string, number: number): IssueState | null {
-  const row = db.query("select * from issue_state where repo = ? and number = ?").get(repo, number) as IssueStateRow | null;
-  return row ? toIssueState(row) : null;
+export function getIssueState(db: StoreHandle, repo: string, number: number): IssueState | null {
+  return (
+    db
+      .select()
+      .from(issueState)
+      .where(and(eq(issueState.repo, repo), eq(issueState.number, number)))
+      .get() ?? null
+  );
 }
 
 /**
@@ -66,13 +57,21 @@ export function getIssueState(db: Database, repo: string, number: number): Issue
  * 头几个都会被拒掉。
  */
 export function countStartedJobsSince(
-  db: Database,
+  db: StoreHandle,
   input: { repo: string; kind: string; since: number },
 ): number {
-  const row = db
-    .query(
-      "select count(*) as n from jobs where repo = ? and kind = ? and created_at >= ? and status <> 'queued'",
-    )
-    .get(input.repo, input.kind, input.since) as { n: number };
-  return row.n;
+  return (
+    db
+      .select({ n: count() })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.repo, input.repo),
+          eq(jobs.kind, input.kind),
+          sql`${jobs.createdAt} >= ${input.since}`,
+          ne(jobs.status, "queued"),
+        ),
+      )
+      .get()?.n ?? 0
+  );
 }

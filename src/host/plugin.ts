@@ -2,7 +2,6 @@
  * 插件装配层：每个 location 的 setup 在此读配置、解析凭证；第一个 location 负责搭起 daemon
  * （数据库、worker 泵、HTTP 入口、转发通道、控制面 RPC），其余 location 只注册本地的 guard。
  */
-import type { Database } from "bun:sqlite";
 import { homedir } from "node:os";
 import { Plugin } from "@opencode/plugin";
 import { ConfigError, loadConfigFile, resolveSecret, type Config } from "../config.ts";
@@ -14,6 +13,7 @@ import type { BotSessionRuntime } from "../session/runtime.ts";
 import { createTextCollector } from "../session/text-collector.ts";
 import { defaultConfigPath, defaultDbPath, scratchDir, worktreesDir } from "../state.ts";
 import { StorageUnavailableError, openDatabase } from "../store/db.ts";
+import type { StoreDatabase } from "../store/migrations.ts";
 import { createHandlers } from "../jobs/handlers.ts";
 import { createForwardChannel } from "./forward-channel.ts";
 import { createGuard, type Guard } from "./guard.ts";
@@ -118,7 +118,7 @@ export default Plugin.define({
     // 存储坏了不能让插件整个加载失败：护栏是安全能力，缺了它等于把用户的 session
     // 裸露在模型与工具面前（design §8.2）。所以这里降级——只起护栏，不接事件，
     // 并通过控制面把原因报出来（issue #59）。
-    let db: Database | undefined;
+    let db: StoreDatabase | undefined;
     let storageError: string | null = null;
     try {
       db = openDatabase(dbPath);
@@ -222,7 +222,7 @@ export default Plugin.define({
       if (control) await control.dispose();
       await loop?.stop();
       receiver?.stop();
-      db?.close();
+      db?.$client.close();
       logger.info("插件：github-webhook 已停止", { directory });
       // 最后一步收口文件句柄；只有搭起 daemon 的 location 持有 sink。
       if (processState().logSink === sink) {
