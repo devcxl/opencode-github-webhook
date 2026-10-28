@@ -186,6 +186,9 @@ issue_state(repo TEXT, number INTEGER, intent TEXT, confidence REAL, body_hash T
   由 `bun run db:generate` 生成、由运行时迁移器执行（`src/store/migrations.ts`）。
   老库（drizzle 接管之前建的）走"补齐历史列 → 校验形状 → 给初始迁移打基线"三步，
   基线之后迁移器认为初始迁移已做，不会去撞"表已存在"。详见 ADR 0006。
+- **存储层的形状**：8 个文件各管一件事——`schema`（定义）、`migrations`（迁移器接线）、
+  `legacy`（老库兼容）、`db`（开库与编排）、`jobs` / `budget` / `issueState` / `jobEvents`
+  （各自的读写）。裸 SQL 与 `bun:sqlite` 类型只出现在 `src/store/` 内部。
 - **存储不可用时插件降级启动**：护栏照常工作，只是不接事件；原因通过控制面 `status.storage` 暴露。
 
 ---

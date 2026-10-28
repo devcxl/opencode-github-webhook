@@ -65,6 +65,26 @@ drizzle 的迁移器用 `__drizzle_migrations` 表记账，老库没有这张表
 - 降级时控制面的其余字段给空值（`queue: {queued: 0, byStatus: {}}` 等），不省略字段——
   消费者不该区分"没有数据"和"字段不存在"。
 
+### 4. 存储层按职责拆文件，不引入"Store 包装对象"
+
+`src/store/` 最终是 8 个文件，每个只做一件事：`schema.ts`（schema 定义）、`migrations.ts`
+（迁移器接线）、`legacy.ts`（老库兼容）、`db.ts`（开库与迁移编排）、`jobs.ts` / `budget.ts` /
+`issueState.ts` / `jobEvents.ts`（各自的读写）。
+
+调研报告里建议过"再包一层 Store 接口，把句柄彻底挡在业务层之外"。**没有采用**，理由：
+
+- 业务层拿到的已经是 `StoreHandle`（只有 select / insert / update / delete / transaction / run
+  六个方法），而表定义住在 `src/store/schema.ts` 里——业务层要用原始查询就得主动去 import
+  表定义，那已经越过了存储层的边界。
+- 再包一层对象会多一层间接：调用点从 `appendJobEvent(db, jobId, kind)` 变成
+  `store.appendJobEvent(jobId, kind)`，可读性提升有限，却让"存储层有哪些操作"多了一处真相。
+- 本仓库的规模（5 张表、24 个操作）撑不起一层抽象；真要拆成 `JobStore` / `BudgetStore` 之类，
+  那是过度设计。
+
+搬文件时逐块比对过内容（DDL、两个列迁移函数、两个事件函数与搬迁前逐字一致）。其中
+`migrateJobWorktreeColumn` 的条件一度在搬迁中写反（有 `worktree` 就返回），被
+`test/db-migrations.test.ts` 当场抓住——那条测试存在的意义正在于此。
+
 ## 后果
 
 正面：
@@ -72,14 +92,18 @@ drizzle 的迁移器用 `__drizzle_migrations` 表记账，老库没有这张表
 - schema 只有一个真相来源（`src/store/schema.ts`）；加列 = 改一处 + `bun run db:generate`。
 - 列名与行类型在编译期被检查；`bun run db:generate` 的产物进版本库，迁移内容可读可审。
 - 迁移器自带记账，重复打开幂等；不再需要"手写迁移必须幂等"这条人工约定。
+- 行类型从 schema 推导（`$inferSelect`），`Job` / `IssueState` 不再手写；
+  `status` / `outcome` / `via` 用 `text(..., { enum })` 收窄成联合类型（enum 只影响 TS 侧，
+  SQL 仍是 `text`，所以不需要新的迁移）。
 - 存储坏掉不再连带护栏一起消失。
 
 代价与已知限制：
 
 - 运行时多一个依赖（`drizzle-orm`，零传递依赖，解包 17 MB）。
-- `LEGACY_SCHEMA_SQL`（老库收敛用的 DDL）暂时保留：它说明"老库长什么样"，也是打基线的依据。
-  等所有库都迁移到迁移器管过之后（不再有老库），它可以删掉——届时 `test/store-schema.test.ts`
-  退成"迁移产物与 schema 定义一致"。
+- `src/store/legacy.ts`（老库兼容：历史 DDL、两处列修复、形状校验、基线）暂时保留：它说明
+  "老库长什么样"，也是打基线的依据。等所有库都迁移到迁移器管过之后（不再有老库），它可以
+  整块删掉——届时 `test/store-schema.test.ts` 退成"迁移产物与 schema 定义一致"。
+  **不能假设用户已经升级过**：插件可能几个月没开过。
 - 老库里的 `sync_state` 表（B2 删对账时的遗留）**不删**：删除用户数据是不可逆操作，
   而那张表已经无人读取。它就留在那里，将来若要清理需要单独决策。
 - `jobs_dedupe` 的语义没有动：它是 `UNIQUE(dedupe_key, status)`，只拦**同状态**重复，
