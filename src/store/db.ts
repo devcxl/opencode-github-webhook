@@ -7,11 +7,17 @@ import { dirname } from "node:path";
  *
  * Schema v1 —— design §4：deliveries / jobs / job_events 从 M0 起就在用；budget / issue_state
  * 也在这里声明，因为 store 是一个整体迁移单元，它们从 M2/M3 起才写入。
+ *
+ * 这份手写 DDL 与 `src/store/schema.ts`（drizzle 版）必须产出**同一张表**——
+ * `test/store-schema.test.ts` 逐列比对两者。drizzle 的 `.primaryKey()` 必定带 NOT NULL，
+ * 所以这里的主键列也写明 not null：SQLite 的 `TEXT PRIMARY KEY` 并不隐含 NOT NULL，
+ * 不写明的话 NULL 主键会被放行（而 NULL 在唯一索引里互不相等，能插进多行）。
+ * 这是一次收紧：主键为 NULL 本来就只能是 bug。
  */
 const MIGRATIONS: readonly string[] = [
   `
   create table if not exists deliveries (
-    delivery_id text primary key,
+    delivery_id text primary key not null,
     event       text,
     action      text,
     repo        text,
@@ -24,7 +30,7 @@ const MIGRATIONS: readonly string[] = [
   );
 
   create table if not exists jobs (
-    id            text primary key,
+    id            text primary key not null,
     delivery_id   text,
     kind          text not null,
     repo          text not null,

@@ -6,14 +6,17 @@
   "description": "opencode v2 plugin: GitHub webhook driven PR review, issue triage, and ready-issue automation",
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
     "@opencode/plugin": "2.0.30",
+    "drizzle-orm": "0.45.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.3",
+    "drizzle-kit": "0.31.11",
     "typescript": "^7.0.2"
   }
 }
