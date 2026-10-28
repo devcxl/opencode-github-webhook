@@ -129,7 +129,8 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 | `listen.host` / `listen.port` / `listen.path` | `127.0.0.1` / `8080` / `/webhook` | 接收器 |
 | `forward.enabled` | `true` | 转发通道（插件自建 dev webhook + 持有事件流，ADR 0004） |
 | `forward.events` | `["pull_request","issues"]` | 通道订阅的事件（只订阅路由器真正处理的） |
-| `listen.secretEnv` / `listen.secret` | `GHW_WEBHOOK_SECRET` / — | `secret` 内联优先 |
+| `listen.secret` | — | webhook secret；写成 `"${GHW_WEBHOOK_SECRET}"` 就从环境变量取（见 §4.1） |
+| `listen.secretEnv` | `GHW_WEBHOOK_SECRET` | 环境变量的**名字**（旧写法）；`secret` 优先 |
 | `listen.hookIdAllowlist` | `[]` | 只接受这些 hook id 的投递（空 = 不限） |
 | `store.dbPath` | `$XDG_STATE_HOME/opencode-github-webhook/ghw.db` | 队列库 |
 | `agents.review/triage/implement` | `gh-review` / `gh-triage` / `gh-implement` | agent id |
@@ -144,6 +145,32 @@ opencode 常驻时（`opencode serve --service`）安装方式与前台不同，
 | `dryRun` | **`true`** | `true` 时所有写回只记日志 |
 | `logLevel` | `info` | `info` / `warn` / `error` |
 | `logFile` | `$XDG_STATE_HOME/opencode-github-webhook/ghw.log` | 日志落盘路径；`"off"` 关闭（改 `logLevel` / `logFile` 后需重启） |
+
+### 4.1 环境变量引用
+
+配置里任何**字符串值**都可以写成 `"${环境变量名}"`，载入时替换成那个变量的值：
+
+```jsonc
+{
+  "listen": { "port": 8080, "secret": "${GHW_WEBHOOK_SECRET}" },
+  "store":  { "dbPath": "${HOME}/.local/state/ghw.db" }
+}
+```
+
+规则：
+
+- **只认整串引用**：整个字符串就是一个 `${NAME}` 时才替换。`"npm test ${FLAGS}"` 这种
+  写在字符串中间的 `${}` 原样保留——仓库自己的测试命令常这么写，不能被吃掉。
+- **变量没设置（或为空）就报错**，并指明是哪个键、哪个变量：
+  `listen.secret: environment variable GHW_WEBHOOK_SECRET is not set`。
+  配置写错在启动时就失败，而不是留一个字面量 `${NAME}` 让它静默地错下去（验签会永远失败，
+  而且看不出原因）。
+- **`$${NAME}` 是转义**，表示字面量 `${NAME}`。
+- **指向变量名的键不插值**：`github.tokenEnv` 与 `listen.secretEnv` 的值是"环境变量的名字"，
+  不是它指向的值。
+- 键不插值（仓库名之类不受影响）。
+
+`listen.secretEnv`（旧写法：直接给环境变量的名字）仍然可用，`secret` 优先。两种写法可以共存。
 
 仓库级：
 

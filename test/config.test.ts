@@ -79,3 +79,54 @@ describe("config", () => {
     expect(() => resolveSecret(validateConfig({}), {})).toThrow(/webhook secret is not configured/);
   });
 });
+
+describe("config: environment variable references", () => {
+  const env = { GHW_WEBHOOK_SECRET: "s3cr3t", FLAGS: "--fast" };
+
+  test("a whole-string reference is replaced by the variable's value", () => {
+    const config = validateConfig({ listen: { secret: "${GHW_WEBHOOK_SECRET}" } }, env);
+    expect(config.listen.secret).toBe("s3cr3t");
+    expect(resolveSecret(config, {})).toBe("s3cr3t");
+  });
+
+  test("references work in nested values and in lists", () => {
+    const config = validateConfig(
+      { repos: { "devcxl/xxxxxxxx": { baseBranch: "${GHW_WEBHOOK_SECRET}" } }, forward: { events: ["${GHW_WEBHOOK_SECRET}"] } },
+      env,
+    );
+    expect(config.repos["devcxl/xxxxxxxx"]?.baseBranch).toBe("s3cr3t");
+    expect(config.forward.events).toEqual(["s3cr3t"]);
+  });
+
+  test("an unset (or empty) variable fails loudly instead of leaving the literal behind", () => {
+    expect(() => validateConfig({ listen: { secret: "${NOPE}" } }, env)).toThrow(/NOPE/);
+    expect(() => validateConfig({ listen: { secret: "${NOPE}" } }, env)).toThrow(/listen\.secret/);
+    expect(() => validateConfig({ listen: { secret: "${EMPTY}" } }, { EMPTY: "" })).toThrow(/EMPTY/);
+  });
+
+  test("a reference inside a longer string is left alone (shell commands use ${...})", () => {
+    const config = validateConfig({ repos: { "devcxl/xxxxxxxx": { testCommand: "npm test ${FLAGS}" } } }, env);
+    expect(config.repos["devcxl/xxxxxxxx"]?.testCommand).toBe("npm test ${FLAGS}");
+  });
+
+  test("$${NAME} is an escaped literal", () => {
+    const config = validateConfig({ listen: { secret: "$${GHW_WEBHOOK_SECRET}" } }, env);
+    expect(config.listen.secret).toBe("${GHW_WEBHOOK_SECRET}");
+  });
+
+  test("keys that name a variable are not interpolated", () => {
+    const config = validateConfig(
+      { github: { tokenEnv: "${GHW_GITHUB_TOKEN}" }, listen: { secretEnv: "${GHW_WEBHOOK_SECRET}" } },
+      env,
+    );
+    expect(config.github.tokenEnv).toBe("${GHW_GITHUB_TOKEN}");
+    expect(config.listen.secretEnv).toBe("${GHW_WEBHOOK_SECRET}");
+  });
+
+  test("the config file is interpolated on load too", () => {
+    const path = join(tempDir(), "config.json");
+    writeFileSync(path, JSON.stringify({ listen: { secret: "${GHW_WEBHOOK_SECRET}" } }));
+    expect(loadConfigFile(path, env).listen.secret).toBe("s3cr3t");
+    expect(() => loadConfigFile(path, {})).toThrow(/GHW_WEBHOOK_SECRET/);
+  });
+});

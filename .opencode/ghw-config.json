@@ -14,53 +14,49 @@
     "devcxl/opencode-github-webhook": {
       "baseBranch": "main",
       "localPath": "/home/devcxl/Projects/OpenCodePlugins/opencode-github-webhook",
-      "testCommand": "bun test"
+      "testCommand": "bun test",
+      "triage": {
+        "enabled": true,
+        "minConfidence": 0.6,
+        "createMissingLabels": false,
+        "postComment": false,
+        "fallbackLabel": "needs-triage",
+        "labels": {
+          "bug": {
+            "color": "d73a4a",
+            "description": "Something isn't working"
+          },
+          "enhancement": {
+            "color": "a2eeef",
+            "description": "New feature or request"
+          },
+          "needs-triage": {
+            "color": "ededed",
+            "description": "等待人工分类（自动分类置信度不足）"
+          },
+          "needs-info": {
+            "color": "fbca04",
+            "description": "Waiting on reporter for more information"
+          },
+          "ready-for-agent": {
+            "color": "5319e7",
+            "description": "Spec 已确认，可由 agent 实现（不等于 ready 授权标签）"
+          },
+          "ready-for-human": {
+            "color": "0e8a16",
+            "description": "Requires human implementation"
+          },
+          "wontfix": {
+            "color": "ffffff",
+            "description": "Will not be actioned"
+          }
+        }
+      }
     }
   },
   "limits": {
     "triageTimeoutMs": 3600000
   },
-  "reconcile": {
-    "enabled": true,
-    "intervalMs": 900000
-  },
   "dryRun": false,
-  "logLevel": "info",
-  "triage": {
-    "enabled": true,
-    "minConfidence": 0.6,
-    "createMissingLabels": false,
-    "postComment": false,
-    "fallbackLabel": "needs-triage",
-    "labels": {
-      "bug": {
-        "color": "d73a4a",
-        "description": "Something isn't working"
-      },
-      "enhancement": {
-        "color": "a2eeef",
-        "description": "New feature or request"
-      },
-      "needs-triage": {
-        "color": "ededed",
-        "description": "等待人工分类（自动分类置信度不足）"
-      },
-      "needs-info": {
-        "color": "fbca04",
-        "description": "Waiting on reporter for more information"
-      },
-      "ready-for-agent": {
-        "color": "5319e7",
-        "description": "Spec 已确认，可由 agent 实现（不等于 ready 授权标签）"
-      },
-      "ready-for-human": {
-        "color": "0e8a16",
-        "description": "Requires human implementation"
-      },
-      "wontfix": {
-        "color": "ffffff",
-        "description": "Will not be actioned"
-      }
-    }
-  }
+  "logLevel": "info"
 }

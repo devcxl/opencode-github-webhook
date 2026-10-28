@@ -43,7 +43,7 @@ export GHW_WEBHOOK_SECRET=$(openssl rand -hex 24)
 ```jsonc
 // 2) ~/.config/opencode-github-webhook/config.json —— 插件配置（可放在别处，用插件 option configPath 指）
 {
-  "listen": { "port": 8080, "secretEnv": "GHW_WEBHOOK_SECRET" },
+  "listen": { "port": 8080, "secret": "${GHW_WEBHOOK_SECRET}" },
   "repos": {
     "you/your-repo": {
       "baseBranch": "main",

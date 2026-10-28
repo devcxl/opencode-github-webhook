@@ -86,9 +86,19 @@ const schema = z.object({
       host: z.string().min(1).default("127.0.0.1"),
       port: z.number().int().min(0).max(65535).default(8080),
       path: z.string().min(1).default("/webhook"),
-      /** 保存 webhook secret 的环境变量名。 */
+      /**
+       * 保存 webhook secret 的**环境变量名**（旧写法，保留兼容）。
+       *
+       * 新写法是直接插值：`"secret": "${GHW_WEBHOOK_SECRET}"`——整个字符串就是一个环境变量
+       * 引用，载入时替换成它的值。两者可以共存，`secret` 优先。
+       */
       secretEnv: z.string().min(1).default("GHW_WEBHOOK_SECRET"),
-      /** 内联 secret；设置后优先于 secretEnv。 */
+      /**
+       * 内联 secret，或环境变量引用（`${NAME}`）；设置后优先于 secretEnv。
+       *
+       * 引用在载入时展开：变量没设置就直接报错，而不是把 `${NAME}` 当成 secret 用——
+       * 那样验签会永远失败，而且看不出原因。
+       */
       secret: z.string().min(1).optional(),
       /** X-GitHub-Hook-ID 白名单；非空时只接受这些 hook 的投递（design §5.1）。 */
       hookIdAllowlist: z.array(z.string()).default([]),
@@ -172,19 +182,78 @@ function assertKnownKeys(raw: Record<string, unknown>): void {
   }
 }
 
-/** 校验任意已解析的 JSON 值：顶层未知键或 schema 不符都直接抛 ConfigError（fail-fast）。 */
-export function validateConfig(raw: unknown): Config {
+/**
+ * 环境变量引用：整个字符串就是一个 `${NAME}`。
+ *
+ * 只认**整串**引用，是因为配置里有一类值天然带 `${}`——仓库自己的测试命令
+ * （`"testCommand": "npm test ${FLAGS}"`）。整串规则让那些命令原样通过，
+ * 而 `secret` 这种场景（本仓库的主要诉求）100% 覆盖。
+ */
+const ENV_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+
+/** 转义：`$${NAME}` 表示字面量 `${NAME}`。 */
+const ESCAPED_ENV_REFERENCE = /^\$\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+
+/**
+ * 这些键的值是**环境变量的名字**，不是它指向的值，所以不插值。
+ * （`github.tokenEnv` 指 token，`listen.secretEnv` 指 secret。）
+ */
+const ENV_NAME_KEYS = new Set(["tokenEnv", "secretEnv"]);
+
+/**
+ * 把一个字符串里的环境变量引用换成实际值。
+ *
+ * 变量没设置（或为空）时抛 ConfigError 并指明是哪个键、哪个变量——配置写错要在启动时
+ * 就失败，而不是留一个字面量 `${NAME}` 让它静默地错下去。
+ */
+function interpolateString(value: string, path: string, env: NodeJS.ProcessEnv): string {
+  const escaped = ESCAPED_ENV_REFERENCE.exec(value);
+  if (escaped) return `$\{${escaped[1]}}`;
+
+  const reference = ENV_REFERENCE.exec(value);
+  if (!reference) return value;
+
+  const name = reference[1]!;
+  const found = env[name];
+  if (found === undefined || found.length === 0) {
+    throw new ConfigError(`${path}: environment variable ${name} is not set`);
+  }
+  return found;
+}
+
+/** 递归地插值配置里的所有字符串值；键不插值（仓库名之类）。 */
+function interpolateEnv(value: unknown, path: string, env: NodeJS.ProcessEnv): unknown {
+  if (typeof value === "string") return interpolateString(value, path, env);
+  if (Array.isArray(value)) return value.map((item, index) => interpolateEnv(item, `${path}[${index}]`, env));
+  if (value !== null && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      result[key] = ENV_NAME_KEYS.has(key) ? item : interpolateEnv(item, path ? `${path}.${key}` : key, env);
+    }
+    return result;
+  }
+  return value;
+}
+
+/**
+ * 校验任意已解析的 JSON 值：环境变量引用先展开，随后顶层未知键或 schema 不符都直接抛
+ * ConfigError（fail-fast）。
+ *
+ * 展开在校验之前，所以插值后的值照样受 schema 约束（secret 插值成空串会被 min(1) 拦下）。
+ */
+export function validateConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): Config {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ConfigError("config must be a JSON object");
   }
   assertKnownKeys(raw as Record<string, unknown>);
-  const parsed = schema.safeParse(raw);
+  const expanded = interpolateEnv(raw, "", env);
+  const parsed = schema.safeParse(expanded);
   if (!parsed.success) throw new ConfigError(`invalid config: ${formatIssues(parsed.error)}`);
   return parsed.data;
 }
 
 /** 读取并校验配置文件；path 默认取 defaultConfigPath()。 */
-export function loadConfigFile(path: string = defaultConfigPath()): Config {
+export function loadConfigFile(path: string = defaultConfigPath(), env: NodeJS.ProcessEnv = process.env): Config {
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -197,15 +266,20 @@ export function loadConfigFile(path: string = defaultConfigPath()): Config {
   } catch (error) {
     throw new ConfigError(`config file ${path} is not valid JSON: ${(error as Error).message}`);
   }
-  return validateConfig(raw);
+  return validateConfig(raw, env);
 }
 
-/** Fail-fast：没有 webhook secret 就无法验签，宁可不启动（design §8.1）。 */
+/**
+ * Fail-fast：没有 webhook secret 就无法验签，宁可不启动（design §8.1）。
+ *
+ * 两种写法都认：`listen.secret`（可以是 `${ENV}` 引用，载入时已展开）与
+ * `listen.secretEnv`（环境变量的名字）。
+ */
 export function resolveSecret(config: Config, env: NodeJS.ProcessEnv = process.env): string {
   const secret = config.listen.secret ?? env[config.listen.secretEnv];
   if (!secret || secret.length === 0) {
     throw new ConfigError(
-      `webhook secret is not configured: set listen.secret or the ${config.listen.secretEnv} environment variable`,
+      `webhook secret is not configured: set listen.secret (e.g. "\${GHW_WEBHOOK_SECRET}") or the ${config.listen.secretEnv} environment variable`,
     );
   }
   return secret;

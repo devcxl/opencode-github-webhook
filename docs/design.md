@@ -505,7 +505,7 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
     "tokenEnv": "GHW_GITHUB_TOKEN"
   },
   "listen": { "enabled": true, "host": "127.0.0.1", "port": 8080, "path": "/webhook",
-              "secretEnv": "GHW_WEBHOOK_SECRET", "hookIdAllowlist": [],
+              "secret": "${GHW_WEBHOOK_SECRET}", "hookIdAllowlist": [],
               "rebindBaseMs": 1500, "rebindMaxMs": 60000 },
   "forward": { "enabled": true, "events": ["pull_request", "issues"] },
   "store":    { "dbPath": "~/.local/state/opencode-github-webhook/ghw.db" },
@@ -537,6 +537,19 @@ plugin 通过 `plugins` 条目里的 `options.configPath` 指定路径，默认 
 `listen.enabled` 与 `forward.enabled` 是两条入口的开关：默认都开（监听器收公网 hook / 隧道，转发通道收 GitHub 的 dev webhook 事件流）；只想留一条时关掉另一条即可，**转发通道不需要任何端口**（ADR 0004）。`forward.events` 只订阅路由器真正处理的事件类型。
 
 配置加载即校验（缺 secret / token env / agent id 不存在 → 启动失败）。**fail-fast 优于运行期惊喜。**
+
+### 11.1 环境变量引用
+
+配置里任何**字符串值**都可以写成 `"${环境变量名}"`，载入时替换成那个变量的值
+（`"secret": "${GHW_WEBHOOK_SECRET}"`）。三条规则：
+
+- **只认整串引用**：整个字符串就是一个 `${NAME}` 时才替换。写在中间的 `${}` 原样保留——
+  仓库自己的测试命令（`"testCommand": "npm test ${FLAGS}"`）不能被吃掉。
+- **变量没设置或为空就报错**（指明键与变量名）。留一个字面量 `${NAME}` 当 secret 用，
+  验签会永远失败，而且看不出原因。
+- **指向变量名的键不插值**：`github.tokenEnv` 与 `listen.secretEnv` 的值是"环境变量的名字"。
+
+`$${NAME}` 表示字面量 `${NAME}`。`listen.secretEnv`（给变量名的旧写法）仍可用，`secret` 优先。
 
 ---
 
