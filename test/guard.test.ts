@@ -141,7 +141,7 @@ describe("guard: tool pruning before the model request", () => {
   });
 
   test("a partial event must never break the session it is protecting", async () => {
-    const { guard, context, logged } = await makeGuard();
+    const { context, logged } = await makeGuard();
     // 既没有 tools 也没有 system 数组：这个形状由 host 决定，而一个抛异常的 guard hook
     // 会把它本该保护的请求带崩。
     const partial = { agent: "gh-review" } as unknown as GuardSessionContext;

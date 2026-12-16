@@ -91,7 +91,7 @@ async function makeBranch(fixture: Awaited<ReturnType<typeof makeGitFixture>>, b
   return sha;
 }
 
-function publishInput(fixture: Awaited<ReturnType<typeof makeGitFixture>>) {
+function publishInput() {
   return {
     jobId: "job-1",
     repo: REPO,
@@ -120,7 +120,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
     ).stdout.trim();
     reset();
 
-    const result = await makePublisher(fixture).publish(publishInput(fixture));
+    const result = await makePublisher(fixture).publish(publishInput());
 
     expect(result).toMatchObject({ outcome: "published", prNumber: 42 });
     // 分支已经在 remote 上；base 分支没被动过。
@@ -151,7 +151,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
       openPullRequests: [{ number: 11, html_url: `https://github.com/${REPO}/pull/11`, draft: true, head: { ref: "gh-bot/issue-3" } }],
     });
 
-    const result = await makePublisher(fixture).publish(publishInput(fixture));
+    const result = await makePublisher(fixture).publish(publishInput());
 
     expect(result).toMatchObject({ outcome: "pr-exists", prUrl: `https://github.com/${REPO}/pull/11` });
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
@@ -179,7 +179,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
     reset();
 
     const failure = await makePublisher(fixture)
-      .publish(publishInput(fixture))
+      .publish(publishInput())
       .catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(Error);
@@ -196,7 +196,7 @@ describe("publisher: pushing and opening the draft pull request", () => {
     await makeBranch(fixture, "gh-bot/issue-3", "src/fix.ts", "export const guard = true;\n");
     reset();
 
-    const result = await makePublisher(fixture, true).publish(publishInput(fixture));
+    const result = await makePublisher(fixture, true).publish(publishInput());
 
     expect(result).toEqual({ outcome: "dry-run" });
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);

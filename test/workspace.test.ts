@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLogger } from "../src/log.ts";
 import { runGit, runGitOrThrow } from "../src/workspace/git.ts";
@@ -123,7 +123,7 @@ describe("workspace provisioning", () => {
   });
 
   test("truncates a diff that exceeds the limit", async () => {
-    const { remote, root, clone } = await makeGitFixture();
+    const { remote, root } = await makeGitFixture();
     const workspace = await provisionWorkspace({
       repo: "local/fake",
       prNumber: 1,
@@ -141,7 +141,7 @@ describe("workspace provisioning", () => {
   });
 
   test("a missing pull ref fails with a readable error", async () => {
-    const { remote, root, clone } = await makeGitFixture();
+    const { remote, root } = await makeGitFixture();
     await expect(
       provisionWorkspace({
         repo: "local/fake",
