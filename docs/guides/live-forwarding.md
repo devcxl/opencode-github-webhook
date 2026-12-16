@@ -77,7 +77,7 @@ event=ping          status_code=404  delivered_at=2026-10-16T05:17:52.909Z
    gh api repos/{owner}/{repo}/hooks --jq '.[] | "\(.id) \(.config.url)"'
    gh api -X DELETE repos/{owner}/{repo}/hooks/{id}
    ```
-2. **首条 `ping` 投递可能拿到 404，但不是我们返回的**：证据链 —— ① 源码（`cli/gh-webhook` 的 `forwardEvent`）确认 `--url` 存在时 CLI 原样 POST 到该 URL 并回传本地状态码；② 本地对 `/webhook` 投递 ping 返回 **200 并入库**；③ 事件表里**没有** ping 记录 ⇒ 这条 404 来自转发器后端（hook 刚创建、WS 客户端尚未接上时的窗口），与插件无关。为避免以后再靠推理，接收端现在会对未匹配路径记一条 `接收器：收到未知路径的请求`（含 path/method/event）。
+2. **首条 `ping` 投递可能拿到 404，但不是我们返回的**：证据链 —— ① 源码（`cli/gh-webhook` 的 `forwardEvent`）确认 `--url` 存在时 CLI 原样 POST 到该 URL 并回传本地状态码；② 本地对 `/webhook` 投递 ping 返回 **200 并入库**；③ 事件表里**没有** ping 记录 ⇒ 这条 404 来自转发器后端（hook 刚创建、WS 客户端尚未接上时的窗口），与插件无关。接收端对未匹配路径直接回 404（不写库、不记日志）。
 3. **同一 repo 同时只能一人转发**（官方限制）：本次联调期间该仓库的转发被我占用。
 
 ## 5. 复现与清理

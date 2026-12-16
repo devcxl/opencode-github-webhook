@@ -50,8 +50,7 @@ export function createReceiver(options: {
     if (request.method === "GET" && url.pathname === "/healthz") {
       return json(200, { status: server ? "listening" : "unbound", port: server?.port ?? null });
     }
-    // 这几条要记日志：经隧道投错路径的 delivery 否则完全不可见（转发器把状态码报回 GitHub，
-    // 但我们的 delivery 表里什么都没有）。
+    // 路径或方法不对：不投递、不写库，直接回 404/405。
     if (url.pathname !== path) {
       return json(404, { error: "not found" });
     }

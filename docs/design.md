@@ -464,7 +464,7 @@ issue/PR 正文、评论、diff、仓库文件全是不可信输入，注入包�
 用 `gh webhook forward` **手动**联调时，下面这些仍然适用：
 
 - **临时 hook 不会自动回收**：`gh webhook forward` 退出后 hook 仍 `active`。GitHub 限制"每种事件类型最多 20 个 hook"，所以每次联调结束都要确认并删除：`gh api repos/{o}/{r}/hooks`（列）→ `gh api -X DELETE repos/{o}/{r}/hooks/{id}`。建议把这一条写进本地联调清单。
-- **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径会记 `接收器：收到未知路径的请求`。
+- **首条 `ping` 可能返回 404，但不是插件返回的**：本地对 `/webhook` 投递 ping → 200 且入库；事件表无 ping 记录 ⇒ 该 404 来自转发器后端（hook 刚建、WS 未接上的窗口）。接收端对未匹配路径直接回 404，不写库也不记日志（debug 级别已在 #58 删除）。
 - **同一 repo 同时仅一人可转发**（官方限制）；`repo` scope 足够仓库级转发，`admin:org_hook` 只在 org 级需要。
 - **`--url` 请写 `http://127.0.0.1:8080/webhook`，不要写 `localhost`**：真机实测转发器把 `localhost` 解析成 IPv6 `::1`，而插件只监听 IPv4 回环 ⇒ `connection refused`，事件**静默丢失**（GitHub 不重投）。转发器日志里会留下 `dial tcp [::1]:8080: connect: connection refused`。
 - **本地残留的 `gh-bot/*` 分支会挡住发布**：分支存在但提交与远端分叉时，推送被拒（"绝不 force"的有意设计）。清理方式：`git branch -D gh-bot/issue-<n>`，或等人工处理分叉后再重跑。
