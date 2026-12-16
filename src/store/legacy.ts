@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { baselineExistingDatabase, assertSchemaMatches, type StoreHandle } from "./migrations.ts";
+import { baselineExistingDatabase, assertSchemaMatches, type StoreDatabase } from "./migrations.ts";
 
 /**
  * 老库（drizzle 接管之前建的库）的兼容路径：把库收敛到"初始迁移的形状"，再打基线。
@@ -84,7 +84,7 @@ export const LEGACY_SCHEMA_SQL = `
  * 存在的理由是把"两条入口各自还用不用"变成可查的数据，而不是凭感觉决定是否删掉其中一条。
  * `add column` 不幂等，所以先查列。
  */
-export function migrateDeliveryViaColumn(db: Database): void {
+function migrateDeliveryViaColumn(db: Database): void {
   const columns = db.query("pragma table_info(deliveries)").all() as { name: string }[];
   if (columns.some((column) => column.name === "via")) return;
   db.exec("alter table deliveries add column via text");
@@ -97,7 +97,7 @@ export function migrateDeliveryViaColumn(db: Database): void {
  * 改名不是幂等操作，所以不能放进 DDL 列表里：先查列再改，这样每次 open 都执行也是安全的
  * ——新库、已升级的库、升级前的库（在这里改名，行数据保留）都成立。回滚就是把列名照原样改回去。
  */
-export function migrateJobWorktreeColumn(db: Database): void {
+function migrateJobWorktreeColumn(db: Database): void {
   const columns = db.query("pragma table_info(jobs)").all() as { name: string }[];
   if (!columns.some((column) => column.name === "worktree")) return;
   db.exec("alter table jobs rename column worktree to directory");
@@ -109,7 +109,7 @@ export function migrateJobWorktreeColumn(db: Database): void {
  *
  * 顺序不能换——基线等于宣称"这份库已经是初始迁移的形状"，这句话必须为真。
  */
-export function convergeLegacyDatabase(db: Database, store: StoreHandle): void {
+export function convergeLegacyDatabase(db: Database, store: StoreDatabase): void {
   db.exec(LEGACY_SCHEMA_SQL);
   migrateJobWorktreeColumn(db);
   migrateDeliveryViaColumn(db);

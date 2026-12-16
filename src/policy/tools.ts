@@ -114,21 +114,17 @@ export const UNTRUSTED_CONTENT_NOTICE = [
   "with `injection_suspected` instead.",
 ].join(" ");
 
+const READ_ONLY_POLICY = {
+  allow: READ_TOOLS,
+  write: [],
+  denyPaths: SECRET_PATH_PATTERNS,
+  denyCommands: EGRESS_COMMAND_PATTERNS,
+};
+
 /** 三个角色的策略表；review/triage 只差在不需要写工具。 */
-const POLICIES: Record<BotRole, ToolPolicy> = {  review: {
-    role: "review",
-    allow: READ_TOOLS,
-    write: [],
-    denyPaths: SECRET_PATH_PATTERNS,
-    denyCommands: EGRESS_COMMAND_PATTERNS,
-  },
-  triage: {
-    role: "triage",
-    allow: READ_TOOLS,
-    write: [],
-    denyPaths: SECRET_PATH_PATTERNS,
-    denyCommands: EGRESS_COMMAND_PATTERNS,
-  },
+const POLICIES: Record<BotRole, ToolPolicy> = {
+  review: { role: "review", ...READ_ONLY_POLICY },
+  triage: { role: "triage", ...READ_ONLY_POLICY },
   implement: {
     role: "implement",
     allow: READ_TOOLS,

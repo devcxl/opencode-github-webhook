@@ -114,16 +114,10 @@ export function createGitHubClient(options: {
         }
         lastError = new GitHubError(message, response.status, retryAfterMs);
       } catch (error) {
+        // 非重试类 GitHubError（4xx）直接抛出；其余（5xx/429 与网络层抛出物）留待重试。
         if (error instanceof GitHubError && !(error.status === 429 || error.status >= 500)) throw error;
         lastError = error;
-        if (attempt === maxAttempts) {
-          if (!(error instanceof GitHubError)) {
-          }
-          break;
-        }
-        if (!(error instanceof GitHubError)) {
-          // 网络层抛出物（fetch 拒绝、DNS、TLS）：没有 HTTP 状态，只能记消息本身。
-        }
+        if (attempt === maxAttempts) break;
       }
 
       const delay = Math.min(500 * 2 ** (attempt - 1), 8000) + Math.floor(Math.random() * 200);

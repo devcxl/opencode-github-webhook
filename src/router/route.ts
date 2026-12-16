@@ -1,6 +1,6 @@
 import { issueBodyHash, readyKey, reviewKey, triageKey } from "../business-keys.ts";
 import type { Config } from "../config.ts";
-import { KIND_PRIORITY } from "../store/jobs.ts";
+import { priorityForKind } from "../store/jobs.ts";
 
 /**
  * 纯路由：一条 webhook 事件 + 动作 → 任务种类与幂等键，或一个 `none` 与理由（design §6）。
@@ -115,7 +115,7 @@ function routeReview(payload: Record<string, unknown>, action: string, repo: str
     headSha: facts.headSha,
     // 幂等模型的第二层：同一 (repo, PR, head sha) 只评审一次——design §9.2。
     dedupeKey: reviewKey(repo, facts.number, facts.headSha),
-    priority: KIND_PRIORITY.review ?? 20,
+    priority: priorityForKind("review"),
     reason: action,
   };
 }
@@ -148,7 +148,7 @@ function routeReady(payload: Record<string, unknown>, action: string, repo: stri
     headSha: null,
     // hash 变了说明 issue 已改：先前的授权不再描述这段文本，重新打标签就该产出新的一件工作。
     dedupeKey: readyKey(repo, issue.number, issueBodyHash(String(issue.title ?? ""), String(issue.body ?? ""))),
-    priority: KIND_PRIORITY.ready ?? 30,
+    priority: priorityForKind("ready"),
     reason: `labeled:${repoConfig.ready.label}`,
   };
 }
@@ -176,7 +176,7 @@ function routeTriage(payload: Record<string, unknown>, action: string, repo: str
     headSha: null,
     // 正文 hash 让"编辑"成为新工作，而重放的投递仍是重复。
     dedupeKey: triageKey(repo, facts.number, facts.bodyHash),
-    priority: KIND_PRIORITY.triage ?? 10,
+    priority: priorityForKind("triage"),
     reason: action,
   };
 }

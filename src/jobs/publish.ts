@@ -86,10 +86,9 @@ export interface PublishDeps {
   push: (input: { repo: string; branch: string }) => Promise<PushBranchResult>;
 }
 
-export interface PublishImplementationInput extends Omit<PullRequestBodyInput, "issueTitle"> {
+export interface PublishImplementationInput extends PullRequestBodyInput {
   jobId: string;
   repo: string;
-  issueTitle: string;
 }
 
 export type PublishResult =

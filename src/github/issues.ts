@@ -148,7 +148,6 @@ export function hasCommentMarker(comments: readonly IssueComment[], marker: stri
   return comments.some((comment) => typeof comment.body === "string" && comment.body.includes(marker));
 }
 
-/** 仓库的少量元信息。 */
 /** 取默认分支；字段缺失时退化为 main。 */
 export async function getRepoDefaultBranch(client: GitHubClient, repo: string): Promise<string> {
   const { owner, name } = parseRepo(repo);

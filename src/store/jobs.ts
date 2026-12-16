@@ -31,6 +31,11 @@ export const KIND_PRIORITY: Readonly<Record<string, number>> = {
   unknown: 0,
 };
 
+/** 某个 kind 的优先级；不认识的 kind 记 0。路由与入队共用这一处默认值。 */
+export function priorityForKind(kind: string): number {
+  return KIND_PRIORITY[kind] ?? 0;
+}
+
 /** 一行 job 记录。`payload` 是 webhook 原始 payload 的 JSON 文本，`attempts` 是被领取的次数。 */
 export type Job = typeof jobs.$inferSelect;
 
@@ -80,7 +85,7 @@ export function enqueueJob(
   input: EnqueueInput,
   now = Date.now(),
 ): { job: Job; inserted: boolean } {
-  const priority = input.priority ?? KIND_PRIORITY[input.kind] ?? 0;
+  const priority = input.priority ?? priorityForKind(input.kind);
   const existing = findLiveJobByKey(db, input.dedupeKey);
   if (existing) return { job: existing, inserted: false };
 

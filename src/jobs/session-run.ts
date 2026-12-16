@@ -154,8 +154,6 @@ export async function runContractSession<T>(
     }
   }
 
-  const readCost = () => deps.runtime.cost(sessionId).catch((): SessionCost => null);
-
   const session = await deps.runtime.createSession({
     title: input.title,
     agent: input.agent,
@@ -164,6 +162,7 @@ export async function runContractSession<T>(
     model: input.model,
   });
   const sessionId = session.id;
+  const readCost = () => deps.runtime.cost(sessionId).catch((): SessionCost => null);
   appendJobEvent(input.db, input.jobId, "session-created", sessionId, now());
 
   try {

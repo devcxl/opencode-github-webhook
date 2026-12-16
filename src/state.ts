@@ -33,7 +33,7 @@ export function worktreesDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "worktrees");
 }
 
-/** 纯文本会话（triage）跑在一次性目录里：不需要仓库代码。 */
+/** 纯文本会话（triage）跑在按仓库稳定复用的 scratch 目录里：不需要仓库代码。 */
 export function scratchDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(stateDir(env), "scratch");
 }

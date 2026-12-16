@@ -16,7 +16,7 @@ export interface ReplyPromptInput {
   hasCheckout: boolean;
 }
 
-export const WORK_CONTRACT = `{
+const WORK_CONTRACT = `{
   "outcome": "answered | needs_info | refused",
   "branch": null,
   "summary": "one short paragraph: what you did or why you stopped",

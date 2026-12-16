@@ -35,7 +35,7 @@ export type StoreHandle = Pick<
 >;
 
 /** 迁移产物目录。 */
-export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url));
+const MIGRATIONS_FOLDER = fileURLToPath(new URL("../../drizzle", import.meta.url));
 
 /** schema 里的全部表：校验库形状时逐张比对。 */
 const SCHEMA_TABLES = [schema.deliveries, schema.jobs, schema.jobEvents, schema.budget, schema.issueState];
@@ -110,9 +110,9 @@ export function baselineExistingDatabase(db: StoreHandle): void {
  * 列的名字、类型、非空性与主键；**主键列允许是 nullable**，因为老库的 `TEXT PRIMARY KEY`
  * 在 SQLite 里不隐含 NOT NULL（这是历史形状，不是错误）。
  */
-export function assertSchemaMatches(db: StoreHandle): void {
+export function assertSchemaMatches(db: StoreDatabase): void {
   const problems: string[] = [];
-  const client = (db as StoreDatabase).$client;
+  const client = db.$client;
   for (const table of SCHEMA_TABLES) {
     const config = getTableConfig(table);
     const actual = client.query(`pragma table_info(${config.name})`).all() as {

@@ -5,9 +5,6 @@ import { join } from "node:path";
  * 纯文本会话跑在哪里：一个按仓库稳定复用的 scratch 目录，不是 git worktree。
  */
 
-/** 按仓库给出 scratch 目录的提供者。 */
-export type ScratchDirProvider = (input: { repo: string }) => Promise<string>;
-
 /**
  * triage 会话不需要仓库代码，所以跑在一个与仓库代码无关的目录里，而不是 git worktree
  * （design §7 W2）。

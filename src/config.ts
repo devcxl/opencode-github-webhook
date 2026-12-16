@@ -163,8 +163,6 @@ const schema = z.object({
 
 /** 校验并填过默认值的完整配置；使用方拿到的每个字段都已是最终值。 */
 export type Config = z.infer<typeof schema>;
-/** 单个仓库的配置（repos 映射的值）。 */
-export type RepoConfig = z.infer<typeof repoConfig>;
 
 const KNOWN_TOP_LEVEL_KEYS = new Set(Object.keys(schema.shape));
 

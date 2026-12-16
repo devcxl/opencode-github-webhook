@@ -75,9 +75,7 @@ export function createSessionRuntime(options: {
       const timeoutMs = gateOptions?.timeoutMs ?? 5000;
       const pollMs = gateOptions?.pollMs ?? 250;
       const deadline = Date.now() + timeoutMs;
-      let attempts = 0;
       for (;;) {
-        attempts += 1;
         try {
           if (await isLocationActive(directory)) {
             return true;
@@ -145,7 +143,7 @@ export function createSessionRuntime(options: {
         }
         if (Date.now() >= deadline) {
           logger.warn("会话：没有收到该 session 的助手文本", { sessionID, since, graceMs });
-          return entry && entry.assistantMessageID !== since ? entry.text : null;
+          return null;
         }
         await sleep(pollMs);
       }

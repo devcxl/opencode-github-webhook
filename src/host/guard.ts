@@ -244,14 +244,15 @@ export function createGuard(options: {
     });
   }
 
-  const registrations: { dispose?: () => Promise<void> | void }[] = [];
+  type Registration = { dispose?: () => Promise<void> | void };
+  const registrations: Registration[] = [];
 
   return {
     async register() {
-      registrations.push((await registerAgentTransform()) as { dispose?: () => Promise<void> | void });
-      registrations.push((await registerContextHook()) as { dispose?: () => Promise<void> | void });
-      registrations.push((await registerToolHook()) as { dispose?: () => Promise<void> | void });
-      registrations.push((await registerPermissionHook()) as { dispose?: () => Promise<void> | void });
+      const hooks = [registerAgentTransform, registerContextHook, registerToolHook, registerPermissionHook];
+      for (const hook of hooks) {
+        registrations.push((await hook()) as Registration);
+      }
       logger.info("护栏：已注册", { agents, allowedWriteRoots: options.allowedWriteRoots });
     },
 
