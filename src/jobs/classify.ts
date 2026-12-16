@@ -1,5 +1,6 @@
 // issue 分类的唯一实现：跑一次 triage 契约会话，把回答按契约校验后落库。
 // triage job 与 ready 流程都走这里，两条流程才不会对同一个 issue 得出不同判断。
+import type { IssueInfo } from "../github/issues.ts";
 import type { StoreDatabase } from "../store/migrations.ts";
 import type { Logger } from "../log.ts";
 import { triageResult, type TriageLabel } from "../output/schema.ts";
@@ -21,6 +22,28 @@ export interface IssueFacts {
   authorAssociation: string;
   commentCount: number;
   currentLabels: string[];
+}
+
+/** 从 GitHub 的 issue 快照映射出分类需要的事实；triage 与 ready 共用这一份映射。 */
+export function issueFactsFor(repo: string, issue: IssueInfo): IssueFacts {
+  return {
+    repo,
+    number: issue.number,
+    title: issue.title,
+    body: issue.body,
+    author: issue.authorLogin,
+    authorAssociation: issue.authorAssociation,
+    commentCount: issue.comments,
+    currentLabels: issue.labels,
+  };
+}
+
+/** 配置里声明的标签集合，展开成分类器接受的 `{name, description}` 形状。 */
+export function configuredLabels(labels: Record<string, { description?: string }>): { name: string; description?: string }[] {
+  return Object.entries(labels).map(([name, definition]) => ({
+    name,
+    ...(definition.description ? { description: definition.description } : {}),
+  }));
 }
 
 export interface ClassifyDeps {
@@ -78,30 +101,20 @@ export function selectLabels(
   return { accepted, rejected };
 }
 
-/** 已存分类结果不可复用的原因（`miss` 用于调用方决定是否重新问模型）。 */
-type ReuseMiss = "no-state" | "body-changed" | "expired";
-
-function inspectStoredClassification(
-  db: StoreDatabase,
-  input: { repo: string; number: number; bodyHash: string; now?: number; maxAgeMs?: number },
-): { stored: { intent: string; confidence: number } | null; miss: ReuseMiss | null } {
-  const state = getIssueState(db, input.repo, input.number);
-  if (!state || !state.intent) return { stored: null, miss: "no-state" };
-  if (state.bodyHash !== input.bodyHash) return { stored: null, miss: "body-changed" };
-  const age = (input.now ?? Date.now()) - (state.triagedAt ?? 0);
-  if (age > (input.maxAgeMs ?? DEFAULT_REUSE_MS)) return { stored: null, miss: "expired" };
-  return { stored: { intent: state.intent, confidence: state.confidence ?? 0 }, miss: null };
-}
-
 /**
  * 这份 issue 内容已存的分类结果；没有可用结果时返回 null：还没有状态、正文变了（issue 被编辑过）、
  * 或已过期不可信。
  */
-export function storedClassification(
+function storedClassification(
   db: StoreDatabase,
   input: { repo: string; number: number; bodyHash: string; now?: number; maxAgeMs?: number },
 ): { intent: string; confidence: number } | null {
-  return inspectStoredClassification(db, input).stored;
+  const state = getIssueState(db, input.repo, input.number);
+  if (!state || !state.intent) return null;
+  if (state.bodyHash !== input.bodyHash) return null;
+  const age = (input.now ?? Date.now()) - (state.triagedAt ?? 0);
+  if (age > (input.maxAgeMs ?? DEFAULT_REUSE_MS)) return null;
+  return { intent: state.intent, confidence: state.confidence ?? 0 };
 }
 
 /**
@@ -115,7 +128,7 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
   const { facts } = input;
 
   if (input.reuse) {
-    const { stored } = inspectStoredClassification(input.db, {
+    const stored = storedClassification(input.db, {
       repo: facts.repo,
       number: facts.number,
       bodyHash: input.bodyHash,
@@ -138,7 +151,6 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
       };
     }
   }
-
 
   const { value: result, sessionId } = await runContractSession(deps, {
     db: input.db,
@@ -177,7 +189,6 @@ export async function classifyIssue(deps: ClassifyDeps, input: ClassifyInput): P
     new Set(input.allowedLabels.map((label) => label.name)),
     input.minConfidence,
   );
-
 
   upsertIssueState(
     input.db,

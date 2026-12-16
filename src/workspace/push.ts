@@ -38,7 +38,7 @@ export async function pushBranch(input: PushBranchInput): Promise<PushBranchResu
     worktreesRoot: input.worktreesRoot,
     ...(input.localPath ? { localPath: input.localPath } : {}),
   });
-  const git = { cwd: sourceRepo, token: input.token, logger: input.logger, timeoutMs: input.timeoutMs };
+  const git = { cwd: sourceRepo, token: input.token, timeoutMs: input.timeoutMs };
 
   const refspec = `refs/heads/${input.branch}:refs/heads/${input.branch}`;
   const existing = await runGitOrThrow(["ls-remote", "--heads", input.remoteUrl, input.branch], git);

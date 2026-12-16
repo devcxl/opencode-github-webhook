@@ -11,13 +11,13 @@ import {
 import type { JobHandler, JobOutcome } from "./types.ts";
 import { commentableLines, formatLineRanges, partitionCommentable } from "../github/diff.ts";
 import { reviewResult, severityAtLeast, type ReviewComment, type ReviewResult } from "../output/schema.ts";
-import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
+import { handleContractFailure, noticeDepsFor, precheckDailyCap } from "./budget-notice.ts";
 import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import { sessionFooter } from "./session-footer.ts";
 import { buildReviewPrompt, REVIEW_RETRY_PROMPT } from "../prompt/review.ts";
 import type { ModelRef } from "../session/runtime.ts";
 import { appendJobEvent } from "../store/jobEvents.ts";
-import type { JobDeps } from "./context.ts";
+import { cleanupWorkspace, type JobDeps } from "./context.ts";
 
 function inlineBody(comment: ReviewComment): string {
   return `**[${comment.severity}]** ${comment.body}`;
@@ -91,7 +91,7 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
 
     // 当日额度已经用完时，连 checkout 都不去取。
     const capped = await precheckDailyCap(
-      { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+      noticeDepsFor(deps, logger),
       { db, limits: deps.config.limits, now: now(), repo: job.repo, number: prNumber, jobId: job.id, kind: "review", phase },
     );
     if (capped) return { status: "expired", reason: "daily-cap" };
@@ -168,7 +168,7 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
         cost = run.cost;
       } catch (error) {
         return await handleContractFailure(
-          { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+          noticeDepsFor(deps, logger),
           error,
           { repo: job.repo, number: prNumber, jobId: job.id, kind: "review", directory: workspace.path, phase },
         );
@@ -180,9 +180,6 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
         severityAtLeast(comment.severity, repoConfig.review.minSeverity),
       );
       const { located, dropped } = partitionCommentable(aboveThreshold, patches);
-
-      if (dropped.length > 0) {
-      }
 
       const body = buildReviewBody({ review, dropped, model: deps.model, cost, sessionId, headSha: pr.headSha });
 
@@ -217,9 +214,7 @@ export function createReviewHandler(deps: JobDeps): JobHandler {
       phase("published", `review ${published.id}`);
       return { status: "succeeded", reason: "published", sessionId, directory: workspace.path };
     } finally {
-      await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
-        logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
-      });
+      await cleanupWorkspace(deps, workspace, logger);
     }
   };
 }

@@ -163,7 +163,7 @@ export default Plugin.define({
     registerGuard(directory, guard);
 
     const denyEnv = [config.github.tokenEnv, config.listen.secretEnv];
-    const { handlers } = createHandlers({
+    const handlers = createHandlers({
       config,
       github,
       writes,

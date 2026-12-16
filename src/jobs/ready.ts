@@ -14,12 +14,12 @@ import { workResult, type WorkResult } from "../output/schema.ts";
 import { buildReplyPrompt, REPLY_RETRY_PROMPT } from "../prompt/reply.ts";
 import { issueBodyHash } from "../business-keys.ts";
 import { appendJobEvent } from "../store/jobEvents.ts";
-import { handleContractFailure, precheckDailyCap } from "./budget-notice.ts";
+import { handleContractFailure, noticeDepsFor, precheckDailyCap } from "./budget-notice.ts";
 import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import { buildReplyComment } from "./publish.ts";
 import { sessionFooter } from "./session-footer.ts";
-import { classifyIssue } from "./classify.ts";
-import type { JobDeps } from "./context.ts";
+import { classifyIssue, configuredLabels, issueFactsFor } from "./classify.ts";
+import { cleanupWorkspace, type JobDeps } from "./context.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
 import { runImplement } from "./implement.ts";
 
@@ -83,22 +83,10 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
         {
           db,
           jobId: job.id,
-          facts: {
-            repo: job.repo,
-            number: issueNumber,
-            title: issue.title,
-            body: issue.body,
-            author: issue.authorLogin,
-            authorAssociation: issue.authorAssociation,
-            commentCount: issue.comments,
-            currentLabels: issue.labels,
-          },
+          facts: issueFactsFor(job.repo, issue),
           bodyHash,
           directory: scratch,
-          allowedLabels: Object.entries(repoConfig.triage.labels).map(([name, definition]) => ({
-            name,
-            ...(definition.description ? { description: definition.description } : {}),
-          })),
+          allowedLabels: configuredLabels(repoConfig.triage.labels),
           minConfidence: repoConfig.triage.minConfidence,
           // intent 可能已由 triage 得到：不为同一件事付两次钱。
           reuse: true,
@@ -107,7 +95,7 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
       );
     } catch (error) {
       return await handleContractFailure(
-        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        noticeDepsFor(deps, logger),
         error,
         { repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", directory: scratch, phase },
       );
@@ -116,16 +104,16 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
 
     // 当日额度已经用完时，连 checkout 都不去取。
     const capped = await precheckDailyCap(
-      { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+      noticeDepsFor(deps, logger),
       { db, limits: deps.config.limits, now: now(), repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", phase },
     );
-    if (capped) return { status: "expired", reason: "daily-cap", directory: undefined };
+    if (capped) return { status: "expired", reason: "daily-cap" };
 
     const baseRef = repoConfig.baseBranch ?? (await getRepoDefaultBranch(deps.github, job.repo));
 
     if (classification.intent !== "question") {
       if (!repoConfig.ready.implement.enabled) return { status: "skipped", reason: "implement-disabled" };
-      return await runImplement(deps, { job, run: { db, logger, signal: ctx.signal }, issue, baseRef, phase });
+      return await runImplement(deps, { job, run: { db, logger }, issue, baseRef, phase });
     }
 
     const workspace = await deps.workspace.base({ repo: job.repo, baseRef, jobId: job.id });
@@ -172,7 +160,7 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
         cost = run.cost;
       } catch (error) {
         return await handleContractFailure(
-          { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+          noticeDepsFor(deps, logger),
           error,
           { repo: job.repo, number: issueNumber, jobId: job.id, kind: "ready", directory: workspace.path, phase },
         );
@@ -206,9 +194,7 @@ export function createReadyHandler(deps: JobDeps): JobHandler {
       phase("comment-posted");
       return { status: "succeeded", reason: "answered", sessionId, directory: workspace.path };
     } finally {
-      await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
-        logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
-      });
+      await cleanupWorkspace(deps, workspace, logger);
     }
   };
 }

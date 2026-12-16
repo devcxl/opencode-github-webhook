@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  classifyIssue,
-  selectLabels,
-  storedClassification,
-  type ClassifyDeps,
-  type IssueFacts,
-} from "../src/jobs/classify.ts";
+import { classifyIssue, selectLabels, type ClassifyDeps, type IssueFacts } from "../src/jobs/classify.ts";
 import { ContractSessionError } from "../src/jobs/session-run.ts";
 import { createLogger } from "../src/log.ts";
 import { issueBodyHash } from "../src/business-keys.ts";
@@ -220,16 +214,16 @@ describe("classifyIssue", () => {
   });
 
   test("ignores a stored classification that is too old", async () => {
-    reset({ text: classificationText() });
+    reset({ text: [classificationText(), classificationText({ intent: "question" })] });
     const db = openDatabase(tempDbPath());
     await run(db);
 
-    expect(storedClassification(db, { repo: FACTS.repo, number: FACTS.number, bodyHash: HASH })).toMatchObject({
-      intent: "bug",
-    });
-    expect(
-      storedClassification(db, { repo: FACTS.repo, number: FACTS.number, bodyHash: HASH, maxAgeMs: -1 }),
-    ).toBeNull();
+    expect(getIssueState(db, FACTS.repo, FACTS.number)).toMatchObject({ intent: "bug" });
+    expect(await run(db, { reuse: true })).toMatchObject({ intent: "bug", reused: true });
+
+    const expired = await run(db, { reuse: true, maxAgeMs: -1 });
+    expect(expired).toMatchObject({ intent: "question", reused: false });
+    expect(state.created).toHaveLength(2);
     db.$client.close();
   });
 

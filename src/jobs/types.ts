@@ -21,12 +21,11 @@ export interface JobOutcome {
   branch?: string;
 }
 
-/** handler 运行时拿到的一切：库、配置、日志，以及循环 stop() 时会 abort 的信号。 */
+/** handler 运行时拿到的一切：库、配置与日志。由循环层负责注入。 */
 export interface JobHandlerContext {
   db: StoreDatabase;
   config: Config;
   logger: Logger;
-  signal: AbortSignal;
 }
 
 /** 一个 job 的处理函数：按 job.kind 注册给循环；返回终态结果，抛出的异常由循环兜底记为 failed。 */

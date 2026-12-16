@@ -72,13 +72,9 @@ export function sourceRepoFor(input: { repo: string; worktreesRoot: string; loca
   return input.localPath ?? cacheRepoDir(input.worktreesRoot, input.repo);
 }
 
-function defaultRemoteUrl(repo: string): string {
-  return `https://github.com/${repo}.git`;
-}
-
 /** 一个仓库 fetch/push 用的 git remote（GitHub Enterprise 与测试会覆盖它）。 */
 export function remoteUrlFor(input: { repo: string; remoteUrl?: string }): string {
-  return input.remoteUrl ?? defaultRemoteUrl(input.repo);
+  return input.remoteUrl ?? `https://github.com/${input.repo}.git`;
 }
 
 function workspacePathFor(worktreesRoot: string, repo: string, jobId: string): string {
@@ -87,7 +83,6 @@ function workspacePathFor(worktreesRoot: string, repo: string, jobId: string): s
 
 interface GitBase {
   token: string;
-  logger: Logger;
   timeoutMs?: number;
 }
 
@@ -101,8 +96,9 @@ async function ensureSourceRepo(input: {
   remoteUrl: string;
   sourceRepo: string;
   git: GitBase;
+  logger: Logger;
 }): Promise<void> {
-  const { localPath, sourceRepo, git } = input;
+  const { localPath, sourceRepo, git, logger } = input;
   if (localPath) {
     await runGitOrThrow(["rev-parse", "--git-dir"], { ...git, cwd: sourceRepo });
     return;
@@ -114,12 +110,11 @@ async function ensureSourceRepo(input: {
     () => false,
   );
   if (!exists) {
-    git.logger.info("工作区：正在克隆仓库缓存", { repo: input.repo, sourceRepo });
+    logger.info("工作区：正在克隆仓库缓存", { repo: input.repo, sourceRepo });
     await runGitOrThrow(["clone", "--bare", "--filter=blob:none", input.remoteUrl, sourceRepo], {
       ...git,
       cwd: dirname(sourceRepo),
     });
-  } else {
   }
 }
 
@@ -160,12 +155,12 @@ async function addWorktree(input: {
  */
 export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Promise<BaseWorkspace> {
   const { repo, baseRef, jobId, token, worktreesRoot, logger } = request;
-  const git: GitBase = { token, logger, timeoutMs: request.timeoutMs };
-  const sourceRepo = request.localPath ?? cacheRepoDir(worktreesRoot, repo);
-  const remoteUrl = request.remoteUrl ?? defaultRemoteUrl(repo);
+  const git: GitBase = { token, timeoutMs: request.timeoutMs };
+  const sourceRepo = sourceRepoFor(request);
+  const remoteUrl = remoteUrlFor(request);
   const workspacePath = workspacePathFor(worktreesRoot, repo, jobId);
 
-  await ensureSourceRepo({ repo, localPath: request.localPath, remoteUrl, sourceRepo, git });
+  await ensureSourceRepo({ repo, localPath: request.localPath, remoteUrl, sourceRepo, git, logger });
   await fetchRefs({
     sourceRepo,
     remoteUrl,
@@ -192,12 +187,12 @@ export async function provisionBaseWorkspace(request: BaseWorkspaceRequest): Pro
  */
 export async function provisionWorkspace(request: WorkspaceRequest): Promise<Workspace> {
   const { repo, prNumber, baseRef, jobId, token, worktreesRoot, logger } = request;
-  const git: GitBase = { token, logger, timeoutMs: request.timeoutMs };
-  const sourceRepo = request.localPath ?? cacheRepoDir(worktreesRoot, repo);
-  const remoteUrl = request.remoteUrl ?? defaultRemoteUrl(repo);
+  const git: GitBase = { token, timeoutMs: request.timeoutMs };
+  const sourceRepo = sourceRepoFor(request);
+  const remoteUrl = remoteUrlFor(request);
   const workspacePath = workspacePathFor(worktreesRoot, repo, jobId);
 
-  await ensureSourceRepo({ repo, localPath: request.localPath, remoteUrl, sourceRepo, git });
+  await ensureSourceRepo({ repo, localPath: request.localPath, remoteUrl, sourceRepo, git, logger });
   await fetchRefs({
     sourceRepo,
     remoteUrl,
@@ -258,7 +253,6 @@ export async function removeWorkspace(
   try {
     await runGitOrThrow(["worktree", "remove", "--force", workspace.path], {
       cwd: workspace.sourceRepo,
-      logger,
       timeoutMs,
     });
   } catch (error) {
@@ -267,6 +261,6 @@ export async function removeWorkspace(
       error: (error as Error).message,
     });
     await rm(workspace.path, { recursive: true, force: true });
-    await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, logger, timeoutMs }).catch(() => undefined);
+    await runGitOrThrow(["worktree", "prune"], { cwd: workspace.sourceRepo, timeoutMs }).catch(() => undefined);
   }
 }

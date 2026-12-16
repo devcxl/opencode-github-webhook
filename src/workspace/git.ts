@@ -1,5 +1,3 @@
-import type { Logger } from "../log.ts";
-
 /**
  * git 命令的统一入口：参数拼装、token 注入、超时，以及日志里的凭据脱敏。
  * 这里不做业务判断——供给、推送、收尾各自的策略在调用方（provision / push / branch）。
@@ -22,7 +20,6 @@ export interface GitOptions {
   timeoutMs?: number;
   /** 私有仓库用的 Bearer token；每次调用注入，绝不写进配置。 */
   token?: string;
-  logger?: Logger;
 }
 
 /** 打日志时先脱敏参数里的凭据头，token 就不会出现在日志行里。 */

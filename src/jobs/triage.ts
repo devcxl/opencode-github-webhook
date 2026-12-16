@@ -13,8 +13,8 @@ import {
 import { issueBodyHash } from "../business-keys.ts";
 import { appendJobEvent } from "../store/jobEvents.ts";
 import { countStartedJobsSince } from "../store/issueState.ts";
-import { classifyIssue } from "./classify.ts";
-import { handleContractFailure } from "./budget-notice.ts";
+import { classifyIssue, configuredLabels, issueFactsFor } from "./classify.ts";
+import { handleContractFailure, noticeDepsFor } from "./budget-notice.ts";
 import { budgetLimits } from "./session-run.ts";
 import type { JobDeps } from "./context.ts";
 import type { JobHandler, JobOutcome } from "./types.ts";
@@ -62,10 +62,7 @@ export function createTriageHandler(deps: JobDeps): JobHandler {
 
     const repoLabels = await listRepoLabels(deps.github, job.repo);
     const repoLabelNames = new Set(repoLabels.map((label) => label.name));
-    const configured = Object.entries(repoConfig.triage.labels).map(([name, definition]) => ({
-      name,
-      ...(definition.description ? { description: definition.description } : {}),
-    }));
+    const configured = configuredLabels(repoConfig.triage.labels);
     const missingConfigured = configured.filter((label) => !repoLabelNames.has(label.name));
 
     if (deps.config.dryRun && missingConfigured.length > 0) {
@@ -97,16 +94,7 @@ export function createTriageHandler(deps: JobDeps): JobHandler {
         {
           db,
           jobId: job.id,
-          facts: {
-            repo: job.repo,
-            number: issueNumber,
-            title: issue.title,
-            body: issue.body,
-            author: issue.authorLogin,
-            authorAssociation: issue.authorAssociation,
-            commentCount: issue.comments,
-            currentLabels: issue.labels,
-          },
+          facts: issueFactsFor(job.repo, issue),
           // hash 描述的是我们实际分类的内容，而不是把我们叫醒的那份 payload。
           bodyHash: issueBodyHash(issue.title, issue.body),
           directory: scratch,
@@ -117,7 +105,7 @@ export function createTriageHandler(deps: JobDeps): JobHandler {
       );
     } catch (error) {
       return await handleContractFailure(
-        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        noticeDepsFor(deps, logger),
         error,
         { repo: job.repo, number: issueNumber, jobId: job.id, kind: "triage", directory: scratch, phase },
       );
@@ -185,7 +173,6 @@ export function createTriageHandler(deps: JobDeps): JobHandler {
           }),
         );
         phase("comment-posted");
-      } else {
       }
     }
 

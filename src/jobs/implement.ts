@@ -6,8 +6,8 @@ import { buildImplementPrompt, IMPLEMENT_RETRY_PROMPT } from "../prompt/implemen
 import type { Job } from "../store/jobs.ts";
 import { commitWorktreeChanges, inspectWorktree } from "../workspace/branch.ts";
 import type { TestRunResult } from "../workspace/test-run.ts";
-import { handleContractFailure } from "./budget-notice.ts";
-import type { JobDeps, JobRunContext } from "./context.ts";
+import { handleContractFailure, noticeDepsFor } from "./budget-notice.ts";
+import { cleanupWorkspace, type JobDeps, type JobRunContext } from "./context.ts";
 import { budgetLimits, runContractSession, type SessionCost } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
 
@@ -57,7 +57,7 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
     let sessionId: string;
     let cost: SessionCost = null;
     try {
-      const run = await runContractSession(
+      const sessionResult = await runContractSession(
         { runtime: deps.runtime, logger, now },
         {
           db,
@@ -89,12 +89,12 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
           budget: budgetLimits(db, "ready", deps.config.limits),
         },
       );
-      result = run.value;
-      sessionId = run.sessionId;
-      cost = run.cost;
+      result = sessionResult.value;
+      sessionId = sessionResult.sessionId;
+      cost = sessionResult.cost;
     } catch (error) {
       return await handleContractFailure(
-        { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun },
+        noticeDepsFor(deps, logger),
         error,
         { repo: job.repo, number: issue.number, jobId: job.id, kind: "ready", directory: workspace.path, branch, phase },
       );
@@ -104,7 +104,7 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
 
     if (result.outcome !== "implemented") {
       // 既没有可校验的东西，也没有可发布的产物：blockers 走评论路径（#16）。
-      const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha, logger });
+      const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha });
       phase(
         "no-deliverable",
         `outcome=${result.outcome} commits=${state.commits.length}${state.commits.length > 0 ? " (待发布的提交被丢弃，分支未推送)" : ""}`,
@@ -118,7 +118,7 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
     if (await commitWorktreeChanges({ path: workspace.path, message: `Fix #${issue.number}: commit work left by the agent`, logger })) {
       phase("committed-leftovers");
     }
-    const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha, logger });
+    const state = await inspectWorktree({ path: workspace.path, baseSha: workspace.baseSha });
     phase("branch-state", `${state.commits.length} commits, ${state.changedFilesSummary || "no diff"}`);
 
     if (state.commits.length === 0) {
@@ -193,8 +193,6 @@ export async function runImplement(deps: JobDeps, request: ImplementRequest): Pr
       branch,
     };
   } finally {
-    await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
-      logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
-    });
+    await cleanupWorkspace(deps, workspace, logger);
   }
 }

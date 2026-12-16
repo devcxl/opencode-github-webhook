@@ -6,17 +6,8 @@ import { commentMarker, createIssueComment, hasCommentMarker, listIssueComments 
 import type { WriteQueue } from "../github/writeQueue.ts";
 import type { Logger } from "../log.ts";
 import { spentToday } from "../store/budget.ts";
-import { ContractSessionError } from "./session-run.ts";
+import { ContractSessionError, type BudgetSpend } from "./session-run.ts";
 import type { JobOutcome } from "./types.ts";
-
-/** 一次预算中止涉及的消耗与被突破的那道上限。 */
-interface BudgetSpend {
-  usd: number;
-  limitUsd: number;
-  tokens: number;
-  limitTokens: number;
-  tripped: "usd" | "tokens";
-}
 
 interface BudgetNotice {
   reason: "budget" | "daily-cap";
@@ -34,6 +25,14 @@ export interface NoticeDeps {
   writes: WriteQueue;
   logger: Logger;
   dryRun: boolean;
+}
+
+/** 把 handler 的公共依赖收窄成预算说明发布需要的形状。 */
+export function noticeDepsFor(
+  deps: { github: GitHubClient; writes: WriteQueue; config: { dryRun: boolean } },
+  logger: Logger,
+): NoticeDeps {
+  return { github: deps.github, writes: deps.writes, logger, dryRun: deps.config.dryRun };
 }
 
 function describe(spend: BudgetSpend | undefined): string {

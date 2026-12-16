@@ -38,7 +38,6 @@ export function createWorkerLoop(options: {
   const handlers = options.handlers ?? {};
   const now = options.now ?? Date.now;
 
-  const abort = new AbortController();
   let paused = false;
   let running = false;
   let stopping = false;
@@ -49,7 +48,7 @@ export function createWorkerLoop(options: {
       logger.warn("worker：没有该 kind 的 job handler，跳过", { jobId: job.id, kind: job.kind });
       return { status: "skipped", reason: `no-handler:${job.kind}` };
     }
-    return handler(job, { db, config, logger, signal: abort.signal });
+    return handler(job, { db, config, logger });
   };
 
   const runCycle = async (): Promise<boolean> => {
@@ -72,9 +71,6 @@ export function createWorkerLoop(options: {
         jobLogger.warn("作业：超时后重新排队", { attempts: job.attempts, reason: outcome.reason });
         return true;
       }
-      if (outcome.status === "expired") {
-      }
-
       finishJob(
         db,
         {
@@ -130,10 +126,9 @@ export function createWorkerLoop(options: {
         void pump();
       }
     },
-    /** 停止泵，并触发 AbortSignal 让正在执行的 handler 中止；等泵循环退出后才返回。 */
+    /** 停止泵：不再领取新 job，等正在执行的那一个跑完、泵循环退出后才返回。 */
     async stop() {
       stopping = true;
-      abort.abort();
       while (running) await sleep(10);
     },
     async runOnce() {

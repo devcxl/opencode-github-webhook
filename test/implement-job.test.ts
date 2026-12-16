@@ -233,7 +233,7 @@ async function runImplementJob(
     },
     {
       job,
-      run: { db, logger, signal: new AbortController().signal },
+      run: { db, logger },
       issue: {
         number: ISSUE,
         title: "guard clause missing",

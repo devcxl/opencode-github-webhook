@@ -16,12 +16,8 @@ export interface WorktreeState {
 }
 
 /** 这个分支上实际发生了什么：dry run 里打印的数字就来自这里。 */
-export async function inspectWorktree(input: {
-  path: string;
-  baseSha: string;
-  logger?: Logger;
-}): Promise<WorktreeState> {
-  const git = { cwd: input.path, logger: input.logger };
+export async function inspectWorktree(input: { path: string; baseSha: string }): Promise<WorktreeState> {
+  const git = { cwd: input.path };
   const commits = (await runGitOrThrow(["log", "--oneline", `${input.baseSha}..HEAD`], git)).stdout
     .split("\n")
     .map((line) => line.trim())
@@ -45,7 +41,7 @@ export async function commitWorktreeChanges(input: {
   message: string;
   logger?: Logger;
 }): Promise<boolean> {
-  const git = { cwd: input.path, logger: input.logger };
+  const git = { cwd: input.path };
   const dirty = (await runGitOrThrow(["status", "--porcelain"], git)).stdout.trim();
   if (dirty.length === 0) {
     return false;

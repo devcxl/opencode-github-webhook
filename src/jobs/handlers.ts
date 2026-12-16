@@ -15,13 +15,7 @@ import type { GitHubClient } from "../github/client.ts";
 import type { WriteQueue } from "../github/writeQueue.ts";
 import type { Logger } from "../log.ts";
 import type { BotSessionRuntime } from "../session/runtime.ts";
-import {
-  provisionBaseWorkspace,
-  provisionWorkspace,
-  remoteUrlFor,
-  removeWorkspace,
-  type Workspace,
-} from "../workspace/provision.ts";
+import { provisionBaseWorkspace, provisionWorkspace, remoteUrlFor, removeWorkspace } from "../workspace/provision.ts";
 import { pushBranch } from "../workspace/push.ts";
 import { prepareScratchDir, scratchPath } from "../workspace/scratch.ts";
 import { runTestCommand, scrubbedEnvironment } from "../workspace/test-run.ts";
@@ -43,7 +37,7 @@ export interface HandlerHost {
 }
 
 /** 组装 JobDeps 与三个 handler。宿主只需提供"东西在哪"，`里面怎么用`全在这里。 */
-export function createHandlers(host: HandlerHost): { deps: JobDeps; handlers: Record<string, JobHandler> } {
+export function createHandlers(host: HandlerHost): Record<string, JobHandler> {
   const { config, github, writes, runtime, logger, token, worktreesRoot, scratchRoot } = host;
 
   const publisher: Publisher = createPublisher({
@@ -87,7 +81,7 @@ export function createHandlers(host: HandlerHost): { deps: JobDeps; handlers: Re
         logger,
       });
     },
-    remove: (target: Workspace, removeLogger) => removeWorkspace(target, removeLogger),
+    remove: removeWorkspace,
     scratch: (repo) =>
       prepareScratchDir(
         scratchPath(scratchRoot, repo),
@@ -115,11 +109,8 @@ export function createHandlers(host: HandlerHost): { deps: JobDeps; handlers: Re
   };
 
   return {
-    deps,
-    handlers: {
-      review: createReviewHandler(deps),
-      ready: createReadyHandler(deps),
-      triage: createTriageHandler(deps),
-    },
+    review: createReviewHandler(deps),
+    ready: createReadyHandler(deps),
+    triage: createTriageHandler(deps),
   };
 }

@@ -67,9 +67,19 @@ export interface JobDeps {
   now?: () => number;
 }
 
-/** handler 每次运行拿到的进程级上下文；与 job 无关的部分（db/logger/signal）由循环层提供。 */
+/** handler 每次运行拿到的进程级上下文；与 job 无关的部分（db/logger）由循环层提供。 */
 export interface JobRunContext {
   db: StoreDatabase;
   logger: Logger;
-  signal: AbortSignal;
+}
+
+/** 回收工作区并吞掉清理失败：清理失败只记 warn，不该覆盖作业的真实结果。 */
+export async function cleanupWorkspace(
+  deps: JobDeps,
+  workspace: Workspace | BaseWorkspace,
+  logger: Logger,
+): Promise<void> {
+  await deps.workspace.remove(workspace, logger).catch((error: unknown) => {
+    logger.warn("作业：worktree 清理失败", { path: workspace.path, error });
+  });
 }
