@@ -8,7 +8,7 @@ import { parseRepo } from "../repo.ts";
  */
 
 /** GitHub 的转发服务把 hook 放在这个域名下；清扫就按它识别。 */
-export const FORWARDER_URL_PREFIX = "https://webhook-forwarder.github.com";
+const FORWARDER_URL_PREFIX = "https://webhook-forwarder.github.com";
 
 /** GitHub hook 响应里本模块用到的字段，其余字段不解析。 */
 export interface HookRecord {

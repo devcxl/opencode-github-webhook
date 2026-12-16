@@ -82,7 +82,7 @@ const pauseOutput = z.object({ paused: z.boolean() });
 const retryOutput = z.object({ jobId: z.string(), status: z.string().nullable() });
 
 /** 控制面 RPC 定义（id `ghw`）：status / pause / resume / retry。 */
-export const controlDefinition = Rpc.define({
+const controlDefinition = Rpc.define({
   id: "ghw",
   methods: {
     status: { input: empty, output: statusOutput },
@@ -92,6 +92,32 @@ export const controlDefinition = Rpc.define({
   },
   events: {},
 });
+
+/** 注册控制面处理器；失败只记日志并返回 null，关键路径不受影响。 */
+async function registerControlHandlers(
+  ctx: { rpc: { register: Function } },
+  logger: Logger,
+  handlers: {
+    status(): Promise<Record<string, unknown>>;
+    pause(): Promise<{ paused: boolean }>;
+    resume(): Promise<{ paused: boolean }>;
+    retry(input: { jobId: string }): Promise<{ jobId: string; status: string | null }>;
+  },
+  okMessage: string,
+  okFields: Record<string, unknown>,
+  failMessage: string,
+): Promise<{ dispose: () => Promise<void> } | null> {
+  try {
+    const registration = (await ctx.rpc.register(controlDefinition, handlers)) as {
+      dispose: () => Promise<void>;
+    };
+    logger.info(okMessage, okFields);
+    return { dispose: () => registration.dispose() };
+  } catch (error) {
+    logger.error(failMessage, { error });
+    return null;
+  }
+}
 
 /**
  * 经 ctx.rpc.register 暴露的控制面（design §10）：按 POST /api/rpc/ghw/<method> 访问，
@@ -114,8 +140,10 @@ export async function registerControlPlane(options: {
   const { ctx, db, logger, receiver, loop, config, configPath, dbPath } = options;
   const now = options.now ?? Date.now;
 
-  try {
-    const registration = await ctx.rpc.register(controlDefinition, {
+  return await registerControlHandlers(
+    ctx,
+    logger,
+    {
       status: async () => ({
         plugin: {
           id: "github-webhook",
@@ -151,20 +179,16 @@ export async function registerControlPlane(options: {
         loop.resume();
         return { paused: loop.paused };
       },
-      retry: async (input: { jobId: string }) => {
+      retry: async (input) => {
         const job = requeueJob(db, input.jobId);
         if (!job) logger.warn("控制面：请求重试的 job 不可重新排队", { jobId: input.jobId });
         return { jobId: input.jobId, status: job?.status ?? null };
       },
-    }) as { dispose: () => Promise<void> };
-
-    logger.info("控制面：已注册", { rpcId: controlDefinition.id });
-    return { dispose: () => registration.dispose() };
-  } catch (error) {
-    // receiver 与 worker 才是关键路径，控制面注册失败不该影响它们。
-    logger.error("控制面：注册失败，继续运行但无控制面", { error });
-    return null;
-  }
+    },
+    "控制面：已注册",
+    { rpcId: controlDefinition.id },
+    "控制面：注册失败，继续运行但无控制面",
+  );
 }
 
 /**
@@ -186,8 +210,10 @@ export async function registerDegradedControlPlane(options: {
   const { ctx, logger, config, configPath, dbPath, error } = options;
   const now = options.now ?? Date.now;
 
-  try {
-    const registration = await ctx.rpc.register(controlDefinition, {
+  return await registerControlHandlers(
+    ctx,
+    logger,
+    {
       status: async () => ({
         plugin: {
           id: "github-webhook",
@@ -212,15 +238,12 @@ export async function registerDegradedControlPlane(options: {
       resume: async () => {
         throw new Error(`存储不可用，无法恢复：${error}`);
       },
-      retry: async (input: { jobId: string }) => {
+      retry: async (input) => {
         throw new Error(`存储不可用，无法重试 ${input.jobId}：${error}`);
       },
-    }) as { dispose: () => Promise<void> };
-
-    logger.info("控制面：已注册（降级模式，存储不可用）", { rpcId: controlDefinition.id, error });
-    return { dispose: () => registration.dispose() };
-  } catch (registrationError) {
-    logger.error("控制面：降级注册失败", { error: registrationError });
-    return null;
-  }
+    },
+    "控制面：已注册（降级模式，存储不可用）",
+    { rpcId: controlDefinition.id, error },
+    "控制面：降级注册失败",
+  );
 }

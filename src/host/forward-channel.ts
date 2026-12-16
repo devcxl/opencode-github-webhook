@@ -6,7 +6,6 @@ import { createDeliveryHandler, type DeliveryHandler } from "../ingest/delivery.
 import { decodeDelivery, decodeFrame, encodeReceipt, frameHeaders, type ForwardFrame } from "./forward-frames.ts";
 import { createHookLifecycle, isForbidden, messageOf } from "./forward-hooks.ts";
 
-export { FORWARDER_URL_PREFIX } from "./forward-hooks.ts";
 export type { ForwardFrame } from "./forward-frames.ts";
 
 /**
@@ -83,7 +82,7 @@ export function createForwardChannel(options: {
     ]),
   );
   /** 每仓库一条活跃连接，delivery handler 绑定在该 hook 的身份上。 */
-  const live = new Map<string, { socket: WebSocket; hookId: number; deliver: DeliveryHandler }>();
+  const live = new Map<string, { socket: WebSocket; deliver: DeliveryHandler }>();
   /** 每仓库我们创建的 hook：重连时重新拨号，不重建 hook。 */
   const knownHooks = new Map<string, { hookId: number; wsUrl: string }>();
   /** 已知 hook 处于 active 的仓库；这些仓库重连时只需拿回流。 */
@@ -169,6 +168,8 @@ export function createForwardChannel(options: {
     sendReceipt(repo, connection.socket, result);
   }
 
+  const webhookScopeHint = "the token needs webhook write access (repo scope, or Webhooks: Read and write)";
+
   /**
    * 建 hook 并拨号：先清扫陈旧的 dev webhook，再创建新 hook，socket 打开后才激活它。
    * 403 说明该账号或 token 权限用不了转发预览，重试无用，仓库停在 `unavailable`。
@@ -207,11 +208,7 @@ export function createForwardChannel(options: {
       // `unavailable`，直到操作者修好为止。
       if (isForbidden(error)) {
         state.state = "unavailable";
-        logger.error("转发通道：该仓库不可用", {
-          repo,
-          error,
-          hint: "the token needs webhook write access (repo scope, or Webhooks: Read and write)",
-        });
+        logger.error("转发通道：该仓库不可用", { repo, error, hint: webhookScopeHint });
         return;
       }
       state.state = "degraded";
@@ -234,7 +231,7 @@ export function createForwardChannel(options: {
       scheduleReconnect(repo, null, "dial failed");
       return;
     }
-    live.set(repo, { socket, hookId, deliver: deliveryFor(hookId) });
+    live.set(repo, { socket, deliver: deliveryFor(hookId) });
 
     socket.onopen = () => {
       disconnects.delete(repo);
@@ -250,7 +247,6 @@ export function createForwardChannel(options: {
         .then(() => {
           activated.add(repo);
           state.state = "connected";
-          state.lastError = null;
           logger.info("转发通道：已连接", { repo, hookId, events: config.forward.events });
         })
         .catch((error) => {
@@ -258,15 +254,11 @@ export function createForwardChannel(options: {
           if (isForbidden(error)) {
             // 激活不了的 hook 等同于不可用：直接说出来，而不是永远停在 `starting` 却收不到任何事件。
             state.state = "unavailable";
-            logger.error("转发通道：无法激活 dev webhook", {
-              repo,
-              hookId,
-              error,
-              hint: "the token needs webhook write access (repo scope, or Webhooks: Read and write)",
-            });
+            logger.error("转发通道：无法激活 dev webhook", { repo, hookId, error, hint: webhookScopeHint });
             try {
               socket.close(1000, "unavailable");
-            } catch (closeError) {
+            } catch {
+              // socket 可能已经关闭；状态已经如实标成 unavailable，不需要再处理。
             }
             return;
           }
