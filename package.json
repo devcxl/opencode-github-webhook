@@ -5,7 +5,7 @@
   "type": "module",
   "description": "opencode v2 plugin: GitHub webhook driven PR review, issue triage, and ready-issue automation",
   "scripts": {
-    "test": "bun test",
+    "test": "bun test --path-ignore-patterns='prototypes/**'",
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate"
   },
