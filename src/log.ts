@@ -1,12 +1,12 @@
 /**
- * 结构化日志：每条消息一行 JSON，按字段名做敏感值脱敏，默认只写 stdout（design §10）。
+ * 结构化日志：每条消息一行 JSON，按字段名做敏感值脱敏，默认只写 stdout。
  */
 
 export type LogLevel = "info" | "warn" | "error";
 
 const LEVEL_ORDER: Record<LogLevel, number> = { info: 20, warn: 30, error: 40 };
 
-/** 值绝不能进日志的字段名（design §5.5 凭证纪律）。 */
+/** 值绝不能进日志的字段名（凭证纪律）。 */
 const SENSITIVE_KEY = /(token|secret|password|authorization|privatekey)/i;
 
 /** 结构化 logger：level 是输出下限，child 在其上合并固定字段。 */

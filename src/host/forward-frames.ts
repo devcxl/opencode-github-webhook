@@ -2,7 +2,7 @@
  * 转发通道的线格式（ADR 0004）：GitHub 转发服务在 WebSocket 上双向交换的帧。
  *
  * Go 客户端用 `encoding/json` 解码，字段名大小写不敏感 —— 所以它写出的 key 不保证正好是
- * `Header`/`Body`。实测证据（M5 验收）：第一帧真实数据并未携带这里拼写的 `Header`/`Body`，
+ * `Header`/`Body`。实测证据：第一帧真实数据并未携带这里拼写的 `Header`/`Body`，
  * 于是被判为 "missing X-GitHub-Event"。所以解析接受几种可能的拼写，读不出的帧会把真实 key
  * 记进日志，而不是静默失败。
  */

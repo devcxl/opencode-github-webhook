@@ -1,11 +1,10 @@
 import type { Logger } from "../log.ts";
 
 /**
- * GitHub REST 薄客户端：只负责请求、重试与限流观测，不掺业务语义。
- * 写动作的节流由 writeQueue 负责，这里只重试 429/5xx/网络错误（design §5.4）。
+ * GitHub REST 薄客户端：只负责请求、重试与限流观测。转发通道只用它创建/清理 dev webhook。
  */
 
-/** 非 2xx 响应抛出；retryAfterMs 来自 Retry-After / X-RateLimit-Reset，供调用方退避。 */
+/** 非 2xx 响应抛出；retryAfterMs 来自 Retry-After / X-RateLimit-Reset。 */
 export class GitHubError extends Error {
   constructor(
     message: string,
@@ -26,11 +25,8 @@ export interface RequestOptions {
 export interface GitHubClient {
   readonly apiBase: string;
   request<T>(method: string, path: string, options?: RequestOptions): Promise<T>;
-  /** 已认证账号的 login，只取一次并缓存（用于日志与自评论过滤）。 */
-  login(): Promise<string>;
 }
 
-/** 收窄的 fetch 类型：测试可注入普通函数，不必带上 Bun 的额外成员。 */
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 function sleepFor(ms: number): Promise<void> {
@@ -52,10 +48,7 @@ function retryAfterFrom(headers: Headers): number | undefined {
   return undefined;
 }
 
-/**
- * 薄 REST 客户端（design §5.4）。读请求带退避重试；写请求由独立的写队列节流，
- * 所以这里只需处理 429/5xx/网络问题。
- */
+/** 薄 REST 客户端：重试 429/5xx/网络错误，其他 4xx 直接抛出。 */
 export function createGitHubClient(options: {
   apiBase: string;
   token: string;
@@ -69,8 +62,6 @@ export function createGitHubClient(options: {
   const doFetch: FetchLike = options.fetchImpl ?? fetch;
   const sleep = options.sleep ?? sleepFor;
   const maxAttempts = options.maxAttempts ?? 3;
-  // login 只查一次：省一个请求，也保证自评论过滤用的身份前后一致。
-  let cachedLogin: string | null = null;
 
   async function once(method: string, path: string, requestOptions: RequestOptions): Promise<Response> {
     const headers = new Headers({
@@ -97,7 +88,11 @@ export function createGitHubClient(options: {
 
         const remaining = response.headers.get("x-ratelimit-remaining");
         if (remaining !== null && Number(remaining) < 100) {
-          logger.warn("GitHub 客户端：rate limit 余量偏低", { path, remaining, resource: response.headers.get("x-ratelimit-resource") });
+          logger.warn("GitHub 客户端：rate limit 余量偏低", {
+            path,
+            remaining,
+            resource: response.headers.get("x-ratelimit-resource"),
+          });
         }
 
         if (response.status === 204) return undefined as T;
@@ -114,7 +109,6 @@ export function createGitHubClient(options: {
         }
         lastError = new GitHubError(message, response.status, retryAfterMs);
       } catch (error) {
-        // 非重试类 GitHubError（4xx）直接抛出；其余（5xx/429 与网络层抛出物）留待重试。
         if (error instanceof GitHubError && !(error.status === 429 || error.status >= 500)) throw error;
         lastError = error;
         if (attempt === maxAttempts) break;
@@ -126,14 +120,5 @@ export function createGitHubClient(options: {
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
-  return {
-    apiBase,
-    request,
-    async login() {
-      if (cachedLogin) return cachedLogin;
-      const user = await request<{ login: string }>("GET", "/user");
-      cachedLogin = user.login;
-      return cachedLogin;
-    },
-  };
+  return { apiBase, request };
 }

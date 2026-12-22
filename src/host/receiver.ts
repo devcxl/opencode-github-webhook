@@ -1,14 +1,12 @@
-import type { StoreDatabase } from "../store/migrations.ts";
 import type { Config } from "../config.ts";
+import type { Ingest } from "../ingest.ts";
 import type { Logger } from "../log.ts";
-import { createDeliveryHandler } from "../ingest/delivery.ts";
 
 /** 第一条入口的对外形状：绑定端口、重试循环，以及无 socket 也能测的纯请求路径。 */
 export interface Receiver {
   /** 实际绑定的端口；socket 不归本实例持有时为 null。 */
   readonly port: number | null;
   readonly listening: boolean;
-  /** 启动绑定重试循环。重试按指数退避（design §9.1）。 */
   start(): void;
   stop(): void;
   /** 纯请求处理路径，测试不需要 socket 也能用。 */
@@ -23,20 +21,16 @@ function json(status: number, body: Record<string, unknown>): Response {
 }
 
 /**
- * 建 HTTP 监听器：把 POST 请求交给共享 delivery handler，绑定失败按指数退避重试。
- * 端口被别的实例占着时只是不监听，不影响 worker 与转发通道。
+ * 建 HTTP 监听器：把 POST 请求交给共享 ingest，绑定失败按指数退避重试。
+ * 端口被别的实例占着时只是不监听，不影响转发通道。
  */
 export function createReceiver(options: {
   config: Config;
-  db: StoreDatabase;
   logger: Logger;
-  secret: string;
-  now?: () => number;
+  ingest: Ingest;
 }): Receiver {
-  const { config, db, logger, secret } = options;
+  const { config, logger, ingest } = options;
   const { host, port, path } = config.listen;
-  // 每条入口（本监听器，以及之后的转发通道）都走同一个函数。
-  const deliver = createDeliveryHandler({ config, db, logger, secret, via: "http", ...(options.now ? { now: options.now } : {}) });
 
   let server: ReturnType<typeof Bun.serve> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,7 +44,6 @@ export function createReceiver(options: {
     if (request.method === "GET" && url.pathname === "/healthz") {
       return json(200, { status: server ? "listening" : "unbound", port: server?.port ?? null });
     }
-    // 路径或方法不对：不投递、不写库，直接回 404/405。
     if (url.pathname !== path) {
       return json(404, { error: "not found" });
     }
@@ -66,7 +59,7 @@ export function createReceiver(options: {
       return json(400, { error: "unreadable body" });
     }
 
-    const result = deliver({ headers: request.headers, raw });
+    const result = ingest.deliver({ headers: request.headers, raw });
     return json(result.status, result.body);
   };
 
@@ -82,7 +75,7 @@ export function createReceiver(options: {
 
   const tryBind = () => {
     if (stopped || server) return;
-    if (!config.listen.enabled) return; // delivery 改由转发通道承载
+    if (!config.listen.enabled) return;
     try {
       server = Bun.serve({ hostname: host, port, fetch: (request) => handle(request).catch(serverError) });
       retryDelay = config.listen.rebindBaseMs;
@@ -90,7 +83,6 @@ export function createReceiver(options: {
       logger.info("接收器：监听已绑定", { host, port: server.port, path });
     } catch (error) {
       bindFailures += 1;
-      // 多个插件实例（每 location 一个）会抢同一个端口；只有前几次失败有意义，其余只会刷屏。
       if (bindFailures <= 2) {
         logger.warn("接收器：绑定失败，将重试", {
           host,

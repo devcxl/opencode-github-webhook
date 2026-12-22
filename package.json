@@ -3,20 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "opencode v2 plugin: GitHub webhook driven PR review, issue triage, and ready-issue automation",
+  "description": "opencode v2 plugin: forward GitHub webhooks as prompts into an opencode session",
   "scripts": {
-    "test": "bun test --path-ignore-patterns='prototypes/**'",
-    "typecheck": "tsc --noEmit",
-    "db:generate": "drizzle-kit generate"
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@opencode/plugin": "2.0.30",
-    "drizzle-orm": "0.45.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.3",
-    "drizzle-kit": "0.31.11",
     "typescript": "^7.0.2"
   }
 }

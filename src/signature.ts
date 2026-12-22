@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const PREFIX = "sha256=";
 
-/** GitHub 的 HMAC 十六进制摘要格式："sha256=<hex>"。见 docs/research §C2。 */
+/** GitHub 的 HMAC 十六进制摘要格式："sha256=<hex>"。 */
 export function computeSignature(secret: string, body: Uint8Array): string {
   return PREFIX + createHmac("sha256", secret).update(body).digest("hex");
 }

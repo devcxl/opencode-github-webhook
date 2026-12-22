@@ -1,15 +1,14 @@
-import type { StoreDatabase } from "../store/migrations.ts";
-import type { Config } from "../config.ts";
+import type { Config, RepoRules } from "../config.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { Logger } from "../log.ts";
-import { createDeliveryHandler, type DeliveryHandler } from "../ingest/delivery.ts";
+import type { DeliveryHandler, Ingest } from "../ingest.ts";
 import { decodeDelivery, decodeFrame, encodeReceipt, frameHeaders, type ForwardFrame } from "./forward-frames.ts";
 import { createHookLifecycle, isForbidden, messageOf } from "./forward-hooks.ts";
 
 export type { ForwardFrame } from "./forward-frames.ts";
 
 /**
- * 转发通道（ADR 0004，spec #22）：插件自己创建 dev webhook，拨通 GitHub 交回的 WebSocket，
+ * 转发通道（ADR 0004）：插件自己创建 dev webhook，拨通 GitHub 交回的 WebSocket，
  * 再把每一帧送进与 HTTP 监听器相同的 delivery handler。因此实时事件既不需要外部
  * `gh webhook forward`，也不需要监听端口。
  *
@@ -24,7 +23,7 @@ export type { ForwardFrame } from "./forward-frames.ts";
  */
 export type ChannelState = "disabled" | "starting" | "connected" | "degraded" | "unavailable" | "stopped";
 
-/** 一个仓库的连接快照，供 status RPC 与就绪日志读取。 */
+/** 一个仓库的连接快照，供就绪日志读取。 */
 export interface ChannelReport {
   repo: string;
   hookId: number | null;
@@ -46,28 +45,30 @@ export interface ForwardChannel {
 }
 
 /**
- * 为每个配置的仓库建立转发连接。`token` 需要 webhook 写权限；`secret` 写进 hook 并用来校验
- * GitHub 送来的 delivery，与 HTTP 入口共用同一个值。
+ * 为每个仓库建立转发连接。`token` 需要 webhook 写权限，并同时用于 WebSocket 鉴权；
+ * 帧来自已鉴权的连接，不再需要 HMAC secret。
  */
 export function createForwardChannel(options: {
   config: Config;
-  db: StoreDatabase;
   logger: Logger;
   github: GitHubClient;
-  secret: string;
   token: string;
+  rules: RepoRules;
+  ingest: Ingest;
   now?: () => number;
   /** 异常断开后的重连退避（测试用毫秒级）。 */
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
 }): ForwardChannel {
-  const { config, db, logger, github, secret, token } = options;
+  const { config, logger, github, token, rules, ingest } = options;
   const now = options.now ?? Date.now;
+  const repos = Object.keys(rules);
+  const eventsFor = (repo: string): string[] => Object.keys(rules[repo] ?? {});
 
-  const hooks = createHookLifecycle({ github, logger, secret, events: config.forward.events });
+  const hooks = createHookLifecycle({ github, logger });
 
   const reports = new Map<string, ChannelReport>(
-    Object.keys(config.repos).map((repo) => [
+    repos.map((repo) => [
       repo,
       {
         repo,
@@ -102,22 +103,13 @@ export function createForwardChannel(options: {
   function deliveryFor(hookId: number): DeliveryHandler {
     const allowlist = config.listen.hookIdAllowlist;
     const ownHookId = String(hookId);
-    const effective =
-      allowlist.length > 0 && !allowlist.includes(ownHookId) ? [...allowlist, ownHookId] : allowlist;
-    if (effective !== allowlist) {
-      logger.info("转发通道：已把自身 hook id 加入配置的 allowlist", {
+    if (allowlist.length > 0 && !allowlist.includes(ownHookId)) {
+      logger.info("转发通道：自身 hook id 不在 allowlist，已按自身 hook 放行", {
         hookId,
         configured: allowlist,
       });
     }
-    return createDeliveryHandler({
-      config: { ...config, listen: { ...config.listen, hookIdAllowlist: effective } },
-      db,
-      logger,
-      secret,
-      via: "forward",
-      ...(options.now ? { now: options.now } : {}),
-    });
+    return ingest.forHook(hookId);
   }
 
   /**
@@ -178,17 +170,11 @@ export function createForwardChannel(options: {
     const state = report(repo);
     if (stopping) return;
 
-    if (config.dryRun) {
-      state.state = "stopped";
-      logger.info("转发通道：dry run，本会创建 dev webhook", { repo, events: config.forward.events });
-      return;
-    }
-
     try {
       const swept = await hooks.sweepStale(repo);
       state.staleDeleted += swept.deleted;
       if (swept.listFailed) state.lastError = "hook list failed";
-      const hook = await hooks.create(repo);
+      const hook = await hooks.create(repo, eventsFor(repo));
       const hookId = Number(hook.id);
       const wsUrl = hook.ws_url;
       if (!Number.isFinite(hookId) || !wsUrl) {
@@ -247,7 +233,7 @@ export function createForwardChannel(options: {
         .then(() => {
           activated.add(repo);
           state.state = "connected";
-          logger.info("转发通道：已连接", { repo, hookId, events: config.forward.events });
+          logger.info("转发通道：已连接", { repo, hookId, events: eventsFor(repo) });
         })
         .catch((error) => {
           state.lastError = messageOf(error);
@@ -320,12 +306,12 @@ export function createForwardChannel(options: {
         logger.info("转发通道：配置未启用");
         return;
       }
-      if (Object.keys(config.repos).length === 0) {
-        logger.info("转发通道：没有配置仓库");
+      if (repos.length === 0) {
+        logger.info("转发通道：没有可监听的仓库");
         return;
       }
-      logger.info("转发通道：启动中", { repos: Object.keys(config.repos), events: config.forward.events });
-      for (const repo of Object.keys(config.repos)) void connect(repo);
+      logger.info("转发通道：启动中", { repos, events: Object.fromEntries(repos.map((repo) => [repo, eventsFor(repo)])) });
+      for (const repo of repos) void connect(repo);
     },
 
     async stop() {

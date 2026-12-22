@@ -36,7 +36,7 @@ export function isForbidden(error: unknown): boolean {
 /** dev webhook 的生命周期：创建、清扫、删除、激活。 */
 export interface HookLifecycle {
   /** 创建 active=false 的 dev webhook；`ws_url` 只在创建响应里出现。 */
-  create(repo: string): Promise<HookRecord>;
+  create(repo: string, events: readonly string[]): Promise<HookRecord>;
   /** 清扫删掉了多少陈旧 dev webhook，以及列表本身是否失败。 */
   sweepStale(repo: string): Promise<{ deleted: number; listFailed: boolean }>;
   /** 删除 hook；404 归为 `gone`，其余失败归为 `failed`。 */
@@ -46,15 +46,10 @@ export interface HookLifecycle {
 }
 
 /**
- * 组装 dev webhook 的生命周期助手。`secret` 写进 hook 配置，GitHub 用它签发送来的 delivery；
+ * 组装 dev webhook 的生命周期助手。转发通道的 WebSocket 已由 token 鉴权，hook 不再配置 secret；
  * `create`/`activate` 失败时抛错，交给连接状态机判断，`remove`/`sweepStale` 自行分类失败。
  */
-export function createHookLifecycle(input: {
-  github: GitHubClient;
-  logger: Logger;
-  secret: string;
-  events: readonly string[];
-}): HookLifecycle {
+export function createHookLifecycle(input: { github: GitHubClient; logger: Logger }): HookLifecycle {
   const { github, logger } = input;
 
   async function remove(repo: string, hookId: number): Promise<"deleted" | "gone" | "failed"> {
@@ -72,14 +67,14 @@ export function createHookLifecycle(input: {
   }
 
   return {
-    async create(repo) {
+    async create(repo, events) {
       const { owner, name } = parseRepo(repo);
       const hook = await github.request<HookRecord>("POST", `/repos/${owner}/${name}/hooks`, {
         body: {
           name: "cli",
-          events: input.events,
+          events,
           active: false,
-          config: { content_type: "json", insecure_ssl: "0", secret: input.secret },
+          config: { content_type: "json", insecure_ssl: "0" },
         },
       });
       return hook;

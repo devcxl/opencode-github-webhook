@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ConfigError, loadConfigFile, resolveSecret, validateConfig } from "../src/config.ts";
+import { ConfigError, loadConfigFile, resolveSecret, resolveToken, validateConfig } from "../src/config.ts";
 import { tempDir } from "./helpers.ts";
 
 describe("config", () => {
@@ -10,41 +10,42 @@ describe("config", () => {
     expect(config.listen.port).toBe(8080);
     expect(config.listen.host).toBe("127.0.0.1");
     expect(config.listen.path).toBe("/webhook");
-    expect(config.limits.concurrency).toBe(1);
-    expect(config.dryRun).toBe(true);
-    expect(config.agents.review).toBe("gh-review");
-    expect(config.repos).toEqual({});
-  });
-
-  test("keeps a repository block and its nested defaults", () => {
-    const config = validateConfig({ repos: { "devcxl/xxxxxxxx": { review: { maxChangedFiles: 5 } } } });
-    const repo = config.repos["devcxl/xxxxxxxx"];
-    expect(repo?.review.maxChangedFiles).toBe(5);
-    expect(repo?.review.minSeverity).toBe("minor");
-    expect(repo?.ready.label).toBe("ready");
-    expect(repo?.allowForks).toBe(false);
-  });
-
-  test("both ingresses are on by default, and the forward channel subscribes to what we route", () => {
-    const config = validateConfig({});
-    expect(config.listen.enabled).toBe(true);
+    expect(config.listen.enabled).toBe(false);
     expect(config.forward.enabled).toBe(true);
-    expect(config.forward.events).toEqual(["pull_request", "issues"]);
+    expect(config.autoDetectRepo).toBe(true);
+    expect(config.events).toEqual({ workflow_run: ["completed"] });
+    expect(config.repos).toBeUndefined();
+    expect(config.session.agent).toBe("build");
+    expect(config.queueMax).toBe(200);
   });
 
-  test("rejects an empty or non-string forward event list", () => {
-    expect(() => validateConfig({ forward: { events: [] } })).toThrow(ConfigError);
-    expect(() => validateConfig({ forward: { events: [""] } })).toThrow(ConfigError);
-    expect(() => validateConfig({ forward: { events: ["issues", 7] } })).toThrow(ConfigError);
+  test("accepts explicit repo rules and session settings", () => {
+    const config = validateConfig({
+      repos: {
+        "devcxl/opencode-github-webhook": {
+          workflow_run: ["completed"],
+          pull_request: ["opened", "synchronize"],
+          issues: [],
+        },
+      },
+      session: { id: "ses_1", model: "provider/model", directory: "/tmp/x" },
+    });
+    expect(config.repos?.["devcxl/opencode-github-webhook"]?.workflow_run).toEqual(["completed"]);
+    expect(config.repos?.["devcxl/opencode-github-webhook"]?.issues).toEqual([]);
+    expect(config.session.id).toBe("ses_1");
+    expect(config.session.model).toBe("provider/model");
+    expect(config.session.directory).toBe("/tmp/x");
+  });
+
+  test("rejects malformed repos, events and wrong types", () => {
+    expect(() => validateConfig({ repos: { "not-a-repo": { workflow_run: ["completed"] } } })).toThrow(ConfigError);
+    expect(() => validateConfig({ events: {} })).toThrow(ConfigError);
+    expect(() => validateConfig({ listen: { port: "8080" } })).toThrow(ConfigError);
+    expect(() => validateConfig({ queueMax: 0 })).toThrow(ConfigError);
   });
 
   test("rejects unknown top-level keys (typo protection)", () => {
     expect(() => validateConfig({ dryrun: true })).toThrow(ConfigError);
-  });
-
-  test("rejects wrong types", () => {
-    expect(() => validateConfig({ listen: { port: "8080" } })).toThrow(ConfigError);
-    expect(() => validateConfig({ limits: { concurrency: 99 } })).toThrow(ConfigError);
   });
 
   test("accepts logFile as a path or off, and rejects non-strings", () => {
@@ -55,13 +56,10 @@ describe("config", () => {
     expect(() => validateConfig({ logFile: "" })).toThrow(ConfigError);
   });
 
-  test("reports invalid JSON with the file path", () => {
+  test("reports invalid JSON and missing files with the file path", () => {
     const path = join(tempDir(), "config.json");
     writeFileSync(path, "{ not json }");
     expect(() => loadConfigFile(path)).toThrow(/not valid JSON/);
-  });
-
-  test("reports a missing file with the file path", () => {
     expect(() => loadConfigFile(join(tempDir(), "missing.json"))).toThrow(/cannot read config file/);
   });
 
@@ -75,8 +73,13 @@ describe("config", () => {
     expect(resolveSecret(config, { CUSTOM_SECRET: "from-env" })).toBe("from-env");
   });
 
-  test("refuses to start without a secret", () => {
-    expect(() => resolveSecret(validateConfig({}), {})).toThrow(/webhook secret is not configured/);
+  test("secret is optional at schema level (only HTTP requires it)", () => {
+    expect(resolveSecret(validateConfig({}), {})).toBeUndefined();
+  });
+
+  test("token is optional and read from the configured env name", () => {
+    expect(resolveToken(validateConfig({}), {})).toBeUndefined();
+    expect(resolveToken(validateConfig({ github: { tokenEnv: "MY_TOKEN" } }), { MY_TOKEN: "t" })).toBe("t");
   });
 });
 
@@ -91,22 +94,22 @@ describe("config: environment variable references", () => {
 
   test("references work in nested values and in lists", () => {
     const config = validateConfig(
-      { repos: { "devcxl/xxxxxxxx": { baseBranch: "${GHW_WEBHOOK_SECRET}" } }, forward: { events: ["${GHW_WEBHOOK_SECRET}"] } },
+      { session: { id: "${GHW_WEBHOOK_SECRET}" }, events: { workflow_run: ["${GHW_WEBHOOK_SECRET}"] } },
       env,
     );
-    expect(config.repos["devcxl/xxxxxxxx"]?.baseBranch).toBe("s3cr3t");
-    expect(config.forward.events).toEqual(["s3cr3t"]);
+    expect(config.session.id).toBe("s3cr3t");
+    expect(config.events).toEqual({ workflow_run: ["s3cr3t"] });
   });
 
-  test("an unset (or empty) variable fails loudly instead of leaving the literal behind", () => {
+  test("an unset variable fails loudly instead of leaving the literal behind", () => {
     expect(() => validateConfig({ listen: { secret: "${NOPE}" } }, env)).toThrow(/NOPE/);
     expect(() => validateConfig({ listen: { secret: "${NOPE}" } }, env)).toThrow(/listen\.secret/);
     expect(() => validateConfig({ listen: { secret: "${EMPTY}" } }, { EMPTY: "" })).toThrow(/EMPTY/);
   });
 
-  test("a reference inside a longer string is left alone (shell commands use ${...})", () => {
-    const config = validateConfig({ repos: { "devcxl/xxxxxxxx": { testCommand: "npm test ${FLAGS}" } } }, env);
-    expect(config.repos["devcxl/xxxxxxxx"]?.testCommand).toBe("npm test ${FLAGS}");
+  test("a reference inside a longer string is left alone", () => {
+    const config = validateConfig({ session: { title: "build ${FLAGS}" } }, env);
+    expect(config.session.title).toBe("build ${FLAGS}");
   });
 
   test("$${NAME} is an escaped literal", () => {

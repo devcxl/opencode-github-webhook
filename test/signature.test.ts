@@ -6,7 +6,7 @@ const SECRET = "It's a Secret to Everybody";
 const BODY = new TextEncoder().encode("Hello, World!");
 const VECTOR = "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
 
-describe("GitHub webhook signature (docs/research §C2)", () => {
+describe("GitHub webhook signature", () => {
   test("reproduces the official test vector", () => {
     expect(computeSignature(SECRET, BODY)).toBe(VECTOR);
     expect(verifySignature(SECRET, BODY, VECTOR)).toBe(true);

@@ -1,6 +1,6 @@
 /**
  * 日志文件 sink：把已脱敏的整行 JSON 追加到文件，并负责创建（0600）、按大小轮转、
- * 失败降级与关闭。组合发生在装配层（design §10）：stdout 与文件拿到同一行，脱敏只做一次。
+ * 失败降级与关闭。组合发生在装配层：stdout 与文件拿到同一行，脱敏只做一次。
  */
 import { chmodSync, closeSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
