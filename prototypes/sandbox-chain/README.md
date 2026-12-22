@@ -28,6 +28,10 @@
 | `image/check.mjs` | 容器内隔离面自检脚本 |
 | `demo.ts` | 可执行演示脚本 |
 | `sandbox-chain.test.ts` | 代理单测 + 真实 Docker 集成测试（bridge/uds 两种 prepare 模式） |
+| `mock-provider.ts` | 可编排 mock provider（read/write/shell/slow，记录流是否被取消） |
+| `sdk-probe.ts` | #66 行为探针：event.subscribe/心跳/断线、wait/interrupt、cost/stats、自定义 agents/permissions、provider/model 目录就绪竞态 |
+| `sdk-probe-demo.ts` | #66 探针可执行演示（`GHW_PROBE_HEARTBEAT_MS=16000` 观察 15s 心跳周期） |
+| `sdk-probe.test.ts` | #66 探针真实 Docker 集成测试 |
 
 ## 运行
 
@@ -43,8 +47,13 @@ bun run prototypes/sandbox-chain/demo.ts
 # 演示 --network none + UDS 白名单代理 prepare 模式（无直连外网旁路）
 GHW_PREPARE_MODE=uds bun run prototypes/sandbox-chain/demo.ts
 
+# #66 行为探针（真实 Docker + 本地可编排 mock provider，约 11s）
+bun test prototypes/sandbox-chain/sdk-probe.test.ts
+bun run prototypes/sandbox-chain/sdk-probe-demo.ts
+GHW_PROBE_HEARTBEAT_MS=16000 bun run prototypes/sandbox-chain/sdk-probe-demo.ts   # 观察 15s 心跳周期
+
 # 原型类型检查
 ./node_modules/.bin/tsc --noEmit -p prototypes/sandbox-chain/tsconfig.json
 ```
 
-结论与实测输出见 `docs/research/2026-12-22-sandbox-chain.md`。
+结论与实测输出见 `docs/research/2026-12-22-sandbox-chain.md`（#69）与 `docs/research/2026-12-22-opencode-sdk-probe.md`（#66）。
