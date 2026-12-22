@@ -470,7 +470,8 @@ async function handleNonStream(upstreamRes: Response, state: StreamState): Promi
   return new Response(text, { status: upstreamRes.status, headers });
 }
 
-async function handleRequest(req: Request, options: ModelProxyOptions): Promise<Response> {
+/** 供其它传输层（例如 #69 沙箱链路的 UDS 监听）复用的纯请求处理器。 */
+export async function handleModelProxyRequest(req: Request, options: ModelProxyOptions): Promise<Response> {
   if (req.method !== "POST") {
     return jsonResponse({ error: { type: "method_not_allowed", message: "only POST is supported" } }, 405);
   }
@@ -623,7 +624,7 @@ export function startModelProxy(options: ModelProxyOptions): RunningProxy {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch: (req) => handleRequest(req, options),
+    fetch: (req) => handleModelProxyRequest(req, options),
   });
   const port = server.port ?? 0;
   return {
