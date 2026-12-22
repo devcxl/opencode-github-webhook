@@ -1,0 +1,37 @@
+---
+# Drone CI 配置
+#
+# 迁移自 .github/workflows/ci.yml：
+#   push(main) / pull_request
+#   -> bun install --frozen-lockfile
+#   -> bun test
+#   -> bun run typecheck
+
+kind: pipeline
+type: docker
+name: ci
+
+platform:
+  os: linux
+  arch: amd64
+
+clone:
+  depth: 1
+
+trigger:
+  event:
+    - push
+    - pull_request
+    - custom
+  branch:
+    - main
+
+steps:
+  - name: test
+    image: oven/bun:latest
+    pull: if-not-exists
+    commands:
+      - bun --version
+      - bun install --frozen-lockfile
+      - bun test
+      - bun run typecheck
